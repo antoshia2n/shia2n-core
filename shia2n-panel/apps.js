@@ -11,7 +11,7 @@
  */
 window.S2P_APPS = {
   panel: [
-    { key: "swipe", name: "スワイプくん", url: "https://swipe.shia2n.jp/panel", open: "https://swipe.shia2n.jp/", color: "#2563eb", g: '<path d="M6 3.5h12v17l-6-4.2-6 4.2z"/><path d="M9.5 8.5h5M9.5 12h5"/>' },
+    { key: "swipe", name: "お手本くん", url: "https://swipe.shia2n.jp/panel", open: "https://swipe.shia2n.jp/", color: "#2563eb", g: '<path d="M6 3.5h12v17l-6-4.2-6 4.2z"/><path d="M9.5 8.5h5M9.5 12h5"/>' },
     { key: "mindmap", name: "思考整理くん", url: "https://mindmap.shia2n.jp/panel", open: "https://mindmap.shia2n.jp/", color: "#7c3aed", g: '<circle cx="12" cy="12" r="2.6"/><circle cx="4.8" cy="5.5" r="1.9"/><circle cx="19.2" cy="5.5" r="1.9"/><circle cx="19.2" cy="18.5" r="1.9"/><path d="M10.1 10.3 6.2 6.9M13.9 10.3l3.9-3.4M13.9 13.7l3.9 3.4"/>' },
     { key: "contents", name: "コンテンツくん", url: "https://content-os.shia2n.jp/panel", open: "https://content-os.shia2n.jp/", color: "#ea580c", g: '<path d="M4.5 19.5h4l10.2-10.2a2.1 2.1 0 0 0-3-3L5.5 16.5z"/><path d="M14 7.5l3 3"/>' },
     { key: "xkoryaku", name: "X攻略くん", url: "https://x-koryaku.shia2n.jp/panel", open: "https://x-koryaku.shia2n.jp/", color: "#4d7c0f", g: '<path d="M4 19.5h16"/><path d="M5 15.5l4.5-5 3.5 3 6-7"/><circle cx="19" cy="6.5" r="1.4"/>' },
