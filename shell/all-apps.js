@@ -14,7 +14,7 @@ export const ALL_APPS = Object.freeze([
   { host: "manabu.shia2n.jp",          name: "学ぶくん" },
   { host: "evolab.shia2n.jp",          name: "公式サイト（進化ラボ）" },
   { host: "lab.shia2n.jp",             name: "マーケくん" },
-  { host: "swipe.shia2n.jp",           name: "スワイプくん" },
+  { host: "swipe.shia2n.jp",           name: "お手本くん" },
   { host: "mindmap.shia2n.jp",         name: "思考整理くん" },
   { host: "content-os.shia2n.jp",      name: "コンテンツくん" },
   { host: "haaku.shia2n.jp",           name: "haAku" },
