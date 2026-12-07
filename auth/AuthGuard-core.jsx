@@ -13,7 +13,7 @@ async function checkAccess({ db, doc, getDoc }, user, appId) {
   if (role === "admin") return true;
   try {
     const idToken = await user.getIdToken();
-    const res = await fetch("https://shia2n-mcp.gameister1.workers.dev/gate/resolve", {
+    const res = await fetch("https://manager.shia2n.jp/gate/resolve", {
       method: "POST",
       headers: { Authorization: `Bearer ${idToken}` },
     });

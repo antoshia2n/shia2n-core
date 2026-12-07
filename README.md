@@ -20,6 +20,7 @@ Naoki の全アプリで共有する中核モジュール。AuthGuard、Firebase
 
 ### 認証
 
+1.19.2（2026-12-07 #253）：門番の住所を shia2n-mcp.gameister1.workers.dev から manager.shia2n.jp に移した（shell/source-core.js の GATE_URL・auth/AuthGuard-core.jsx・シアニンパネルの bridge-manager.js の ORIGINS）。workers.dev は 12/7 に閉じたため。各アプリは shia2n-core を取り込み直して出し直すと効く
 1.19.1（2026-12-01）：アプリ一覧・アイコンの表・シアニンパネルで、スワイプくんの名前を「お手本くん」にした（Naoki 12/01 12:13「生徒が扱いづらいので」・スライド制作の便①）。住所 swipe.shia2n.jp・key swipe・道具の名前 swipe__ はそのまま。各アプリの一覧は、そのアプリを次に出し直したときに変わる
 
 1.18.1（2026-11-20）：ブレインくん（brain.shia2n.jp）をアプリ一覧とアイコンの表に足した。

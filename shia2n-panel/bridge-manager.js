@@ -31,7 +31,7 @@
  *   tab-move-active：このパネルのウィンドウで今見ているタブを、その名前のまとまりへ入れる
  */
 (() => {
-  const ORIGINS = ["https://manager.shia2n.jp", "https://shia2n-mcp.gameister1.workers.dev"];
+  const ORIGINS = ["https://manager.shia2n.jp"];
   const frame = () => window.S2P && window.S2P.frameOf("manager");
   const originOf = (f) => { try { return new URL(f.src).origin; } catch { return null; } };
   const post = (msg) => {
