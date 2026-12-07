@@ -4,7 +4,7 @@
  */
 import { signOut, onAuthStateChanged } from "firebase/auth";
 
-export const GATE_URL = "https://shia2n-mcp.gameister1.workers.dev/gate/resolve";
+export const GATE_URL = "https://manager.shia2n.jp/gate/resolve";
 
 /** 門番が答える、この人が開けるアプリの名前（権利の表 member_access）。台帳にいない人は []。引けなければ投げる（2026-10-28） */
 export async function gateAppsFor(user, fetcher = globalThis.fetch) {
