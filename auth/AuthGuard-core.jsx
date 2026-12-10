@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
-import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider } from "firebase/auth";
+import { onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider } from "firebase/auth";
 import { T } from "../tokens.js";
 import { solidBtn } from "../styles.js";
 import { passesGate } from "./access-rule.js";
 
-const PORTAL_URL = "https://portal.shia2n.jp";
+// 2026-12-10 #254：権利が無い人はポータル（12/8 に閉じた）へ送らず、この画面で止める。道はマイページ（生徒の窓口・10/29 確定）へ 1 本だけ
+export const MYPAGE_URL = "https://lab.shia2n.jp/app";
 
 /* 2026-10-27 から入場は権利の表（門番の apps）で決める。ポータルの札（shell/app-access.js）はまだ Firestore の値で、別の便で直す */
 async function checkAccess({ db, doc, getDoc }, user, appId) {
@@ -44,7 +45,7 @@ export function createAuthGuard(fb) {
         if (ok) {
           setState("ok");
         } else {
-          window.location.href = PORTAL_URL;
+          setState("denied");
         }
       } catch (e) {
         console.error("[AuthGuard]", e);
@@ -56,8 +57,23 @@ export function createAuthGuard(fb) {
 
   if (state === "loading") return <Loading />;
   if (state === "ok")      return children;
+  if (state === "denied")  return <NoAccess auth={auth} appName={appName ?? appId} />;
   return <LoginScreen appName={appName ?? appId} isError={state === "error"} />;
   };
+}
+
+function NoAccess({ auth, appName }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: T.bg, padding: 24 }}>
+      <div role="alert" style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 14, maxWidth: 420 }}>
+        <div style={{ fontWeight: 800, fontSize: 22, letterSpacing: -0.5 }}>{appName}</div>
+        <div style={{ fontSize: 15, lineHeight: 1.7 }}>このアプリを使う許可がありません。</div>
+        <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.7 }}>会員の方は、マイページから使えるアプリを開いてください。</div>
+        <a href={MYPAGE_URL} style={{ ...solidBtn(T.text), padding: "12px 24px", minHeight: 44, display: "inline-flex", alignItems: "center", textDecoration: "none" }}>マイページへ</a>
+        <button onClick={() => signOut(auth)} style={{ background: "none", border: "none", color: T.muted, fontSize: 13, textDecoration: "underline", cursor: "pointer", minHeight: 44 }}>別のアカウントで入り直す</button>
+      </div>
+    </div>
+  );
 }
 
 function Loading() {
