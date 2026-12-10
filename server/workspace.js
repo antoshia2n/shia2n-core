@@ -95,5 +95,46 @@ export async function listWorkspaces({ env, uid, fetchImpl = fetch }) {
   return ws.map(w => ({ id: w.id, name: w.name, role: role.get(w.id) ?? "editor" }));
 }
 
+/* ── 本人の印で入る形（2026-12-10・#254）：管理者の鍵を使わず、本人のトークンで関数を呼ぶ ──
+ * 関数（Supabase）：ws_my_role(p_ws) … その場所での自分の役割／ws_my_list() … 自分が入っている場所の一覧
+ * どちらも「自分の分」しか返さない。公開の鍵は SUPABASE_PUBLISHABLE_KEY。
+ */
+function userHeaders(env, token) {
+  const key = String(env.SUPABASE_PUBLISHABLE_KEY ?? env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "");
+  if (!key || !token) throw new WorkspaceError(500, "場所を確かめる設定が足りません。");
+  return { apikey: key, Authorization: `Bearer ${token}`, "content-type": "application/json" };
+}
+
+async function rpcAsUser({ env, token, fn, args = {}, fetchImpl = fetch }) {
+  const res = await fetchImpl(`${baseUrl(env)}/rest/v1/rpc/${fn}`, { method: "POST", headers: userHeaders(env, token), body: JSON.stringify(args) });
+  if (!res.ok) throw new WorkspaceError(502, "場所に入っているかを確かめられませんでした。");
+  return res.json().catch(() => null);
+}
+
+/** resolveWorkspaceOwner の本人の印の版。出入り口（asUser）から token が渡る */
+export async function resolveWorkspaceOwnerAsUser({ uid, request, env, token, fetchImpl = fetch, now = Date.now() }) {
+  const ws = requestedWorkspace(request);
+  if (!ws) return uid;
+  const key = `${ws}|${uid}`;
+  const hit = cache.get(key);
+  let role;
+  if (hit && hit.expiresAt > now) role = hit.role;
+  else {
+    const got = await rpcAsUser({ env, token, fn: "ws_my_role", args: { p_ws: ws }, fetchImpl });
+    role = typeof got === "string" && got ? got : null;
+    for (const [k, v] of cache) if (v.expiresAt <= now) cache.delete(k);
+    cache.set(key, { role, expiresAt: now + CACHE_MS });
+  }
+  if (!role) throw new WorkspaceError(403, "この場所に入っていないため、開けません。");
+  return ws;
+}
+
+/** listWorkspaces の本人の印の版 */
+export async function listWorkspacesAsUser({ env, token, fetchImpl = fetch }) {
+  const rows = await rpcAsUser({ env, token, fn: "ws_my_list", fetchImpl });
+  if (!Array.isArray(rows)) throw new WorkspaceError(502, "場所の一覧を読めませんでした。");
+  return rows.filter(w => WORKSPACE_ID_RE.test(String(w.id))).map(w => ({ id: w.id, name: w.name, role: w.role ?? "editor" }));
+}
+
 /** テスト用：覚えた答えを消す */
 export function clearWorkspaceCache() { cache.clear(); }

@@ -98,7 +98,8 @@ export function extensionOf(name, allowed) {
  *   prefix / maxBytes / extensions / contentTypePrefix はすべて任意。書かなければ既定値になる。
  * @param {string[]} options.allowUids  ここに挙げた利用者だけ通す。空なら全員通す。
  */
-export function createStorageGateway({ buckets = {}, allowUids = [] } = {}) {
+// asUser（2026-12-10・#254）：管理者の鍵を使わず、公開の鍵と本人のログインのトークンで置く。守りは置き場の決まり（storage.objects の RLS）
+export function createStorageGateway({ buckets = {}, allowUids = [], asUser = false } = {}) {
   const allowList = Array.isArray(allowUids) ? allowUids.filter(Boolean) : [];
 
   return async function onRequest(context) {
@@ -106,14 +107,18 @@ export function createStorageGateway({ buckets = {}, allowUids = [] } = {}) {
 
     try {
       const supabaseUrl = (env.SUPABASE_URL ?? env.VITE_SUPABASE_URL ?? "").replace(/\/+$/, "");
-      const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+      const serviceKey = asUser
+        ? String(env.SUPABASE_PUBLISHABLE_KEY ?? env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "")
+        : (env.SUPABASE_SERVICE_ROLE_KEY ?? "");
       const projectId = env.FIREBASE_PROJECT_ID ?? env.VITE_FIREBASE_PROJECT_ID ?? "";
 
       if (!supabaseUrl || !serviceKey || !projectId) {
         throw new StorageGatewayError(
           500,
           "置き場の出入り口の設定が足りません。",
-          "Cloudflare の設定に SUPABASE_SERVICE_ROLE_KEY があるか確認してください。",
+          asUser
+            ? "Cloudflare の設定に SUPABASE_PUBLISHABLE_KEY があるか確認してください。"
+            : "Cloudflare の設定に SUPABASE_SERVICE_ROLE_KEY があるか確認してください。",
         );
       }
 
@@ -182,7 +187,7 @@ export function createStorageGateway({ buckets = {}, allowUids = [] } = {}) {
           method: "POST",
           headers: {
             apikey: serviceKey,
-            ...(/^eyJ/.test(String(serviceKey || "")) ? { Authorization: `Bearer ${serviceKey}` } : {}),
+            ...(asUser ? { Authorization: `Bearer ${token}` } : /^eyJ/.test(String(serviceKey || "")) ? { Authorization: `Bearer ${serviceKey}` } : {}),
             "Content-Type": contentType,
             "Cache-Control": "max-age=3600",
             "x-upsert": "false",
