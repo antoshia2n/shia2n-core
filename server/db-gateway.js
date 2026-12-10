@@ -165,6 +165,11 @@ function forcedInsertValue(column, condition) {
   return value;
 }
 
+/** 公開の鍵（sb_publishable_）。本人の印で入る形（asUser）で使う。管理者の鍵は読まない */
+export function publishableKey(env) {
+  return String(env.SUPABASE_PUBLISHABLE_KEY ?? env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "");
+}
+
 /* ── 本体 ────────────────────────────────────────────────────────────────── */
 
 /**
@@ -193,6 +198,10 @@ function forcedInsertValue(column, condition) {
  *     対象にすること（関数を直さないと、引数が増えるだけで絞り込みは効かない）。
  *     この書き方をした関数は、中身を差し替える必要があるため POST だけを通す。
  * @param {string[]} options.allowUids  ここに挙げた利用者だけ通す。空なら全員通す。
+ * @param {boolean} options.asUser  任意（2026-12-10・#254）。true にすると管理者の鍵を使わない。
+ *   公開の鍵（SUPABASE_PUBLISHABLE_KEY）と、その人のログインのトークンをそのまま Supabase に渡す。
+ *   守りは表の側の決まり（RLS：本人の行だけ）が持つ。ここでの絞り込みと押印は二重の守りとして残す。
+ *   ログインに role の印（authenticated）が付いていない人は、Supabase で anon 扱いになり、何も読めない。
  * @param {Function} options.resolveOwner  任意（2026-11-02・場所）。async ({ uid, request, env }) => 持ち主の列に入れる値。
  *   書かなければ本人の番号（uid）。場所に分けるアプリは server/workspace.js の resolveWorkspaceOwner を渡す。
  *   投げた誤りに status があれば、その番号で返す（入っていない場所は 403）。
@@ -203,6 +212,7 @@ export function createDbGateway({
   functions = [],
   allowUids = [],
   resolveOwner = null,
+  asUser = false,
 } = {}) {
   const base       = basePath.replace(/\/+$/, "");
   const allowList  = Array.isArray(allowUids) ? allowUids.filter(Boolean) : [];
@@ -220,14 +230,16 @@ export function createDbGateway({
 
     try {
       const supabaseUrl = (env.SUPABASE_URL ?? env.VITE_SUPABASE_URL ?? "").replace(/\/+$/, "");
-      const serviceKey  = env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+      const serviceKey  = asUser ? publishableKey(env) : (env.SUPABASE_SERVICE_ROLE_KEY ?? "");
       const projectId   = env.FIREBASE_PROJECT_ID ?? env.VITE_FIREBASE_PROJECT_ID ?? "";
 
       if (!supabaseUrl || !serviceKey || !projectId) {
         throw new GatewayError(
           500,
           "データの出入り口の設定が足りません。",
-          "Cloudflare の設定に SUPABASE_SERVICE_ROLE_KEY があるか確認してください。",
+          asUser
+            ? "Cloudflare の設定に SUPABASE_PUBLISHABLE_KEY（sb_publishable_ で始まる公開の鍵）があるか確認してください。"
+            : "Cloudflare の設定に SUPABASE_SERVICE_ROLE_KEY があるか確認してください。",
         );
       }
 
@@ -256,7 +268,7 @@ export function createDbGateway({
       }
 
       // 持ち主の列に入れる値（ふだんは本人の番号。場所に分けるアプリでは入っている場所の番号）
-      const owner = typeof resolveOwner === "function" ? await resolveOwner({ uid, request, env }) : uid;
+      const owner = typeof resolveOwner === "function" ? await resolveOwner({ uid, request, env, token: asUser ? token : null }) : uid;
       if (typeof owner !== "string" || !owner) throw new GatewayError(403, "持ち主を決められませんでした。");
 
       // ── 2. 触ってよいものかを確かめる ──────────────────────────────────
@@ -393,7 +405,7 @@ export function createDbGateway({
 
           // 2026-10-23 開発部：upsert は、上書きされる行が本人のものかを先に確かめる（他人の行を書き換えさせないため）
           const prefer = request.headers.get("prefer") ?? "";
-          if (method === "POST" && ownerColumn && (prefer.toLowerCase().includes("resolution=") || params.has("on_conflict"))) {
+          if (!asUser && method === "POST" && ownerColumn && (prefer.toLowerCase().includes("resolution=") || params.has("on_conflict"))) {
             await assertOwnRows({
               supabaseUrl, serviceKey, table: targetPath, ownerColumn, uid: rowOwner,
               target: params.get("on_conflict") || "id",
@@ -410,7 +422,8 @@ export function createDbGateway({
         if (value) headers.set(key, value);
       }
       headers.set("apikey", serviceKey);
-      if (/^eyJ/.test(String(serviceKey || ""))) headers.set("Authorization", `Bearer ${serviceKey}`); // 新しい鍵（sb_）は apikey だけで送る
+      if (asUser) headers.set("Authorization", `Bearer ${token}`); // 本人のログインのトークン。Supabase が Firebase の署名を確かめ、表の決まりで絞る
+      else if (/^eyJ/.test(String(serviceKey || ""))) headers.set("Authorization", `Bearer ${serviceKey}`); // 新しい鍵（sb_）は apikey だけで送る
       if (body !== undefined && !headers.has("content-type")) {
         headers.set("content-type", "application/json");
       }
@@ -472,10 +485,10 @@ async function assertOwnRows({ supabaseUrl, serviceKey, table, ownerColumn, uid,
  * 診断用。設定が揃っているか・ログイン確認の材料を取得できるかだけを返す。
  * 値そのものは返さない（認証の外側に置く画面に値を出さないため）。
  */
-export async function checkDbGateway(env) {
+export async function checkDbGateway(env, { asUser = false } = {}) {
   const missing = [];
   if (!(env.SUPABASE_URL ?? env.VITE_SUPABASE_URL)) missing.push("SUPABASE_URL");
-  if (!env.SUPABASE_SERVICE_ROLE_KEY) missing.push("SUPABASE_SERVICE_ROLE_KEY");
+  if (asUser ? !publishableKey(env) : !env.SUPABASE_SERVICE_ROLE_KEY) missing.push(asUser ? "SUPABASE_PUBLISHABLE_KEY" : "SUPABASE_SERVICE_ROLE_KEY");
   if (!(env.FIREBASE_PROJECT_ID ?? env.VITE_FIREBASE_PROJECT_ID)) missing.push("FIREBASE_PROJECT_ID");
 
   if (missing.length) {
