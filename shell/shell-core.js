@@ -24,7 +24,9 @@ import { ALL_APPS, readRecent, touchRecent, sortByRecent, memberAppItems } from 
 import { guideOn, setGuide, onGuide, ensureGuideCss } from "./guide.js";
 export { guideOn, setGuide, onGuide, guideHelp, ensureGuideCss, GUIDE_CSS } from "./guide.js";
 
-export const PORTAL_URL = "https://portal.shia2n.jp";
+export const PORTAL_URL = "https://portal.shia2n.jp"; // 閉じた住所。外から読むアプリのために名前だけ残す（1.20.3）
+/** 1.20.3（#254）：アプリ一覧の下の行は、閉じたポータルではなくマイページへ（生徒の行き先が無くならないように）。管理者の目では出さない */
+export const MYPAGE_URL = "https://lab.shia2n.jp/app";
 /** 「会員の目で見る」で使う見え方：しあらぼ生（basic）・個別許可なし。生徒の大半がこの形（2026-10-26 実測） */
 export const MEMBER_PREVIEW = Object.freeze({ role: "user", paymentStatus: "basic", allowedApps: [] });
 
@@ -208,7 +210,7 @@ function h(tag, attrs, ...kids) {
  *   onViewChange(isMember),                 // 「会員の目で見る」を切り替えたとき
  *   beforeSignOut(),                         // ログアウトの前に待つ（保存を出し切る）。false を返すとログアウトを止める（"cancel" なら知らせを出さずに止める）
  *   source,                                 // ログインの読み方（user・profile・apps・gateApps・signOut・watch）。Firebase は shell/firebase-source.js
- *   portal,                                 // false なら、アプリ一覧の「ポータルを開く」を出さない（ポータルを閉じる生徒の画面・1.14.0）
+ *   portal,                                 // false なら、アプリ一覧の「マイページを開く」を出さない（1.20.3 までは「ポータルを開く」）（ポータルを閉じる生徒の画面・1.14.0）
  *   self,                                   // false なら、アプリ一覧の「いま開いています」の行を出さない（生徒の画面・1.14.0）
  *   account: [{label, icon?, run(anchor)}], // アカウントの窓の上に足す行（例：ご契約とお支払い・1.14.0）。icon は SVG の文字列
  * }
@@ -403,7 +405,7 @@ export function mountAppShell(cfg = {}) {
       list.forEach(({ host, name }) => {
         p.append(h("a", { class: "it", href: "https://" + host, target: "_blank", rel: "noopener", title: ((APP_ICONS[host] || {}).name || name) + "（別タブで開く）", onclick: () => touchRecent(host) }, h("span", { class: "ai", html: iconSvg(host, 22) }), h("span", { class: "l" }, (APP_ICONS[host] || {}).name || name), h("span", { class: "r" }, "↗")));
       });
-      if (cfg.portal !== false) { p.append(h("div", { class: "sep" })); p.append(h("a", { class: "it", href: PORTAL_URL, target: "_blank", rel: "noopener" }, h("span", { class: "i", html: SVG.out }), h("span", { class: "l" }, "ポータルを開く（教材とアプリの入口）"), h("span", { class: "r" }, "↗"))); }
+      if (cfg.portal !== false && asMember()) { p.append(h("div", { class: "sep" })); p.append(h("a", { class: "it", href: MYPAGE_URL, target: "_blank", rel: "noopener" }, h("span", { class: "i", html: SVG.out }), h("span", { class: "l" }, "マイページを開く（教材とアプリの入口）"), h("span", { class: "r" }, "↗"))); }
       return;
     }
     if (appsErr && !p._retried) { p._retried = true; appsErr = null; apps = null; load(true).then(() => { if (open && open.trigger === bApps) { p.innerHTML = ""; appsBuild(p); if (open.place) open.place(); } }); }
@@ -411,7 +413,7 @@ export function mountAppShell(cfg = {}) {
       p.append(h("div", { class: "pn" }, "読み込み中…"));
       if (!p._retried) load().then(() => { if (open && open.trigger === bApps) { p.innerHTML = ""; appsBuild(p); if (open.place) open.place(); } });
     } else if (appsErr) {
-      p.append(h("div", { class: "pn" }, "ポータルのアプリの設定を読めませんでした。少し待ってから開き直すか、下のポータルから選んでください。"));
+      p.append(h("div", { class: "pn" }, "ポータルのアプリの設定を読めませんでした。少し待ってから開き直してください。"));
     } else {
       const v = viewing();
       const seen = new Set([curHost]);
@@ -435,7 +437,7 @@ export function mountAppShell(cfg = {}) {
         p.append(h("a", { class: "it", href: url, target: "_blank", rel: "noopener", title: (desc || name) + "（別タブで開く）", onclick: () => touchRecent(host) }, h("span", { class: "ai", html: iconSvg(host, 22) }), h("span", { class: "l" }, name), h("span", { class: "r" }, "↗")));
       });
     }
-    if (cfg.portal !== false) { p.append(h("div", { class: "sep" })); p.append(h("a", { class: "it", href: PORTAL_URL, target: "_blank", rel: "noopener" }, h("span", { class: "i", html: SVG.out }), h("span", { class: "l" }, "ポータルを開く（教材とアプリの入口）"), h("span", { class: "r" }, "↗"))); }
+    if (cfg.portal !== false && asMember()) { p.append(h("div", { class: "sep" })); p.append(h("a", { class: "it", href: MYPAGE_URL, target: "_blank", rel: "noopener" }, h("span", { class: "i", html: SVG.out }), h("span", { class: "l" }, "マイページを開く（教材とアプリの入口）"), h("span", { class: "r" }, "↗"))); }
     if (isAdmin() && memberView) p.append(h("div", { class: "pn" }, "会員の目で見ています（しあらぼ生・個別許可なし）。"));
   }
 
