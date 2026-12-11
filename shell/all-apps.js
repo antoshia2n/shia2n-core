@@ -4,6 +4,8 @@
  * 名簿は管理者だけに効く。会員の一覧は今までどおりポータルの設定（Firestore の apps）と appListedFor だけで決める。
  * 出どころ：Systems DB の稼働中・開発中（2026-10-27 統括が引いた表を設計図の表 C に写したもの）。マーケくんの旧の行（marke.shia2n.jp）と、
  * 画面の無い裏方・LP は入れない。アプリを足したら、ここに 1 行足す。
+ * 2026-12-11（#254・統括 15:11・Naoki OK）：使っていないアプリを外した（マネージャーくん・会員管理くん・Zeus・オレtube・appdev-kun・Pay-kun）。
+ *   ポータルは外枠の「ポータルを開く」の行が住所を使っているので、この便では残した。
  *
  * 最近開いた順は、shia2n.jp の全アプリで共通に読めるクッキー（s2recent）に「住所:開いた時刻」で残す。データベースには書かない。
  * 端末ごと（ブラウザごと）の記録になる。Firebase も画面も読み込まない（この 1 枚だけで試せる）。
@@ -22,20 +24,14 @@ export const ALL_APPS = Object.freeze([
   { host: "anken.shia2n.jp",           name: "案件くん" },
   { host: "note-koryaku.shia2n.jp",    name: "note攻略くん" },
   { host: "x-koryaku.shia2n.jp",       name: "X攻略くん" },
-  { host: "members.shia2n.jp",         name: "会員管理くん" },
   { host: "shiarabo-admin.shia2n.jp",  name: "しあらぼ管理" },
   { host: "sales-manager.shia2n.jp",   name: "売上管理" },
   { host: "okane.shia2n.jp",           name: "お金を守るくん" },
-  { host: "pay-kun.shia2n.jp",         name: "Pay-kun" },
   { host: "consult-manager.shia2n.jp", name: "個別相談管理" },
   { host: "kiroku.shia2n.jp",          name: "記録くん" },
-  { host: "zeus.shia2n.jp",            name: "Zeus" },
   { host: "asset-os.shia2n.jp",        name: "AssetOS" },
-  { host: "appdev-kun.pages.dev",      name: "appdev-kun" },
-  { host: "fm-ore.pages.dev",          name: "オレtube" },
   { host: "dokusho.shia2n.jp",         name: "読書くん" },
   { host: "brain.shia2n.jp",           name: "ブレインくん" },
-  { host: "manager.shia2n.jp",         name: "マネージャーくん" },
 ]);
 
 export const RECENT_COOKIE = "s2recent";
