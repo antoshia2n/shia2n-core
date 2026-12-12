@@ -408,6 +408,13 @@ export function mountAppShell(cfg = {}) {
       if (cfg.portal !== false && asMember()) { p.append(h("div", { class: "sep" })); p.append(h("a", { class: "it", href: MYPAGE_URL, target: "_blank", rel: "noopener" }, h("span", { class: "i", html: SVG.out }), h("span", { class: "l" }, "マイページを開く（教材とアプリの入口）"), h("span", { class: "r" }, "↗"))); }
       return;
     }
+    /* 2026-12-12 #254：会員で門番の答えが引けなかったときは、Firestore の支払い状態（paymentStatus）で代わりに出さない。
+       出すかどうかも権利の表だけで決めるため（入口の門番と食い違わないように） */
+    if (!isAdmin()) {
+      p.append(h("div", { class: "pn" }, "開けるアプリの一覧を読めませんでした。少し待ってから開き直してください。"));
+      if (cfg.portal !== false) { p.append(h("div", { class: "sep" })); p.append(h("a", { class: "it", href: MYPAGE_URL, target: "_blank", rel: "noopener" }, h("span", { class: "i", html: SVG.out }), h("span", { class: "l" }, "マイページを開く（教材とアプリの入口）"), h("span", { class: "r" }, "↗"))); }
+      return;
+    }
     if (appsErr && !p._retried) { p._retried = true; appsErr = null; apps = null; load(true).then(() => { if (open && open.trigger === bApps) { p.innerHTML = ""; appsBuild(p); if (open.place) open.place(); } }); }
     if (!apps && !appsErr) {
       p.append(h("div", { class: "pn" }, "読み込み中…"));

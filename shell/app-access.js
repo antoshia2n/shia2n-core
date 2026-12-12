@@ -6,6 +6,7 @@
  *   使い方：import { appListedFor } from "shia2n-core/shell/app-access.js";
  *
  * ここは「出すかどうか」だけで、鍵ではない。入れるかを決めるのは行き先のアプリの門番（auth/AuthGuard.jsx）。
+ * 2026-12-12 #254（1.21.0）：会員の一覧は門番の答え（権利の表）だけで出す（shell-core.js）。この判定は管理者の「会員の目で見る」（仮の会員）にだけ使い、本物の会員の Firestore の支払い状態は読まない。
  */
 import { hostOf } from "./icons.js";
 
