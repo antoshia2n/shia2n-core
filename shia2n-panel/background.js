@@ -19,6 +19,7 @@ chrome.runtime.onStartup.addListener(cleanupManager);
  *   ・保存したまとまりは作業に結ぶ（link-group）。名前の頭に状態の形（→ ● ＝ ◌ ✓）を付ける
  *   ・haAku の「タブを開く」で、作業の名前の 1 つのまとまりで開く。開いていれば前に出す。ほかのまとまりは畳まない（1.24.0 から外した）
  *   ・中身の自動の保存はやめた（1.24.0 から外した）。送るのは「どの作業のまとまりが開いているか」の印だけ（open-works）
+ *   ・haAku の「×」でタブグループを閉じる（close-group・保存した作業は残る）。保存し直す（更新）は haAku が list-tabs の中身で書く
  *   権限は tabGroups のまま（増やしていない）。鍵は拡張に置かない。
  *   置き場：wk:groups { まとまりの番号: 作業の id }・wk:works { 作業の id: { title, state } } */
 importScripts("works-core.js");
@@ -102,6 +103,16 @@ async function groupTabs(tabIds, work, windowId) {
   return linkGroup(gid, work);
 }
 
+/** タブグループを閉じる（中のタブを閉じる。保存してある作業はそのまま残る） */
+async function closeGroup(groupId) {
+  const g = await groupAlive(groupId);
+  if (!g) return { ok: true, already: true };
+  const ids = (await chrome.tabs.query({ groupId: g.id })).map((t) => t.id);
+  if (ids.length) await chrome.tabs.remove(ids);
+  const s = await load(); delete s.groups[g.id]; await saveAll(s);
+  return { ok: true, closed: ids.length };
+}
+
 /** haAku から届いた作業の今の状態で、結んだまとまりの名前の頭の形と色を直す */
 async function applyStates(list) {
   const s = await load();
@@ -159,6 +170,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (!work) { reply({ ok: false, error: "作業の形が違います" }); return false; }
     return run(m.groupId != null ? linkGroup(m.groupId, work) : groupTabs(m.tabIds, work, m.windowId));
   }
+  if (m.type === "wk-close") return run(closeGroup(m.groupId));
   if (m.type === "wk-states") return run(applyStates(m.works).then(() => ({ ok: true })));
   if (m.type === "wk-open-ids") return run(openIds().then((ids) => ({ ok: true, ids })));
   return false;

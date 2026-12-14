@@ -58,6 +58,7 @@ function fakeChrome() {
       group: async ({ tabIds, groupId, createProperties }) => { const gid = groupId ?? groupSeq++; if (!groups.find((g) => g.id === gid)) groups.push({ id: gid, windowId: createProperties.windowId, title: "", color: "grey", collapsed: false }); for (const t of tabs) if (tabIds.includes(t.id)) t.groupId = gid; return gid; },
       query: async (q) => tabs.filter((t) => (q.groupId === undefined || t.groupId === q.groupId)),
       update: async (id, p) => Object.assign(tabs.find((t) => t.id === id), p),
+      remove: async (ids) => { for (const id of [].concat(ids)) { const i = tabs.findIndex((t) => t.id === id); if (i >= 0) tabs.splice(i, 1); } for (let i = groups.length - 1; i >= 0; i--) if (!tabs.some((t) => t.groupId === groups[i].id)) groups.splice(i, 1); },
       onCreated: ev("tc"), onUpdated: ev("tu"), onRemoved: ev("tr"), onMoved: ev("tm"), onAttached: ev("ta"), onDetached: ev("td"),
     },
     tabGroups: {
@@ -128,6 +129,18 @@ test("保存したまとまりを作業に結ぶ・まとまりに入ってい�
   assert.equal((await b.send({ type: "wk-link", work: { id: "bad" }, groupId: 60 })).ok, false);
   const ids = await b.send({ type: "wk-open-ids" });
   assert.deepEqual(plain(ids.ids).sort(), [ID, ID2].sort());
+});
+
+test("閉じる：タブグループの中のタブを閉じ、結びを外す（保存した作業は haAku に残る）", async () => {
+  const b = bootBackground();
+  await b.send({ type: "wk-open", reqId: "r", work: { id: ID, title: "T", state: "rest" }, tabs: [{ url: "https://a/" }, { url: "https://b/" }], windowId: 1 });
+  await b.chrome.tabs.create({ windowId: 1, url: "https://keep/" });
+  const gid = b.groups[0].id;
+  const r = await b.send({ type: "wk-close", groupId: gid });
+  assert.equal(r.ok, true); assert.equal(r.closed, 2);
+  assert.deepEqual(b.tabs.map((t) => t.url), ["https://keep/"], "ほかのタブは閉じない");
+  assert.equal(Object.keys(b.store["wk:groups"]).length, 0);
+  assert.equal((await b.send({ type: "wk-close", groupId: 999 })).already, true);
 });
 
 test("④ haAku から届いた状態で、まとまりの名前の頭の形と色を直す", async () => {
