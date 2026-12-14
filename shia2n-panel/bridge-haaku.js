@@ -7,6 +7,8 @@
  *   ここ → haAku：{ src: "shia2n-panel", type: "tabs-list", reqId, ok, windows }
  *   haAku → ここ：{ src: "haaku-panel", type: "link-group", reqId, work, groupId? , tabIds? }           … 保存したまとまりを作業に結ぶ（まとまりに入っていないタブは束ねる）
  *   ここ → haAku：{ src: "shia2n-panel", type: "link-group-ok", reqId, ok }
+ *   haAku → ここ：{ src: "haaku-panel", type: "close-group", reqId, groupId }                          … タブグループを閉じる（保存した作業は残る）
+ *   ここ → haAku：{ src: "shia2n-panel", type: "close-group-ok", reqId, ok }
  *   haAku → ここ：{ src: "haaku-panel", type: "works-state", works: [{ id, title, state }] }            … まとまりの名前の頭の形
  *   ここ → haAku：{ src: "shia2n-panel", type: "open-works", ids }                                      … まとまりが開いている作業
  */
@@ -37,6 +39,10 @@
     } else if (m.type === "link-group") {
       const res = await ask({ type: "wk-link", work: m.work, groupId: m.groupId ?? null, tabIds: m.tabIds, windowId: myWin });
       post({ type: "link-group-ok", reqId, ok: !!(res && res.ok), error: res && res.error });
+      sendOpen();
+    } else if (m.type === "close-group") {
+      const res = await ask({ type: "wk-close", groupId: Number(m.groupId) });
+      post({ type: "close-group-ok", reqId, ok: !!(res && res.ok), error: res && res.error });
       sendOpen();
     } else if (m.type === "works-state") {
       ask({ type: "wk-states", works: Array.isArray(m.works) ? m.works.slice(0, 200) : [] });
