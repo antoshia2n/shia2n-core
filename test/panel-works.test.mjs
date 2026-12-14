@@ -1,5 +1,5 @@
-// シアニンパネル 1.24.0（作業を呼び出すとタブが開くツール 便③・2026-12-14）の試験。
-// works-core.js（Chrome に依らない部分）と、background.js を偽の chrome で動かして、まとまりで開く・畳む・保存の待ち・閉じたときを確かめる。
+// シアニンパネル 1.24.0（便③）・1.25.0（作り直し 便A・2026-12-14）の試験。
+// works-core.js（Chrome に依らない部分）と、background.js を偽の chrome で動かして、まとまりで開く・今のまとまりを渡す・結ぶ・状態の形を確かめる。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -44,15 +44,15 @@ function fakeChrome() {
   const tabs = [], groups = [];
   const ev = (name) => ({ addListener: (f) => { (listeners[name] ||= []).push(f); } });
   const chrome = {
-    runtime: { id: "me", onInstalled: ev("installed"), onStartup: ev("startup"), onMessage: ev("message") },
+    runtime: { id: "me", onInstalled: ev("installed"), onStartup: ev("startup"), onMessage: ev("message"), sendMessage: () => Promise.resolve() },
     sidePanel: { setPanelBehavior: () => Promise.resolve() },
     alarms: { clear: async () => {} },
     action: { setBadgeText: async () => {} },
     storage: {
-      local: { get: async (keys) => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter((k) => k in store).map((k) => [k, structuredClone(store[k])])), set: async (o) => { Object.assign(store, structuredClone(o)); }, remove: async () => {} },
+      local: { remove: async () => {}, get: async (keys) => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter((k) => k in store).map((k) => [k, structuredClone(store[k])])), set: async (o) => { Object.assign(store, structuredClone(o)); }, },
       session: { remove: async () => {} },
     },
-    windows: { get: async (id) => ({ id, type: "normal" }), getLastFocused: async () => ({ id: 1, type: "normal" }) },
+    windows: { get: async (id) => ({ id, type: "normal" }), getLastFocused: async () => ({ id: 1, type: "normal" }), getAll: async () => [...new Set([1, ...tabs.map((t) => t.windowId)])].map((id) => ({ id, type: "normal" })) },
     tabs: {
       create: async ({ windowId, url, active }) => { const t = { id: tabSeq++, windowId, url, title: url, index: tabs.length, groupId: -1, active }; tabs.push(t); return t; },
       group: async ({ tabIds, groupId, createProperties }) => { const gid = groupId ?? groupSeq++; if (!groups.find((g) => g.id === gid)) groups.push({ id: gid, windowId: createProperties.windowId, title: "", color: "grey", collapsed: false }); for (const t of tabs) if (tabIds.includes(t.id)) t.groupId = gid; return gid; },
@@ -65,7 +65,7 @@ function fakeChrome() {
       query: async (q) => groups.filter((g) => q.windowId === undefined || g.windowId === q.windowId).map((g) => ({ ...g })),
       update: async (id, p) => Object.assign(groups.find((g) => g.id === id), p),
       move: async (id, p) => Object.assign(groups.find((g) => g.id === id), { windowId: p.windowId }),
-      onRemoved: ev("gr"), onUpdated: ev("gu"),
+      onRemoved: ev("gr"), onUpdated: ev("gu"), onCreated: ev("gc"),
     },
   };
   const closeGroup = (gid) => { for (let i = tabs.length - 1; i >= 0; i--) if (tabs[i].groupId === gid) tabs.splice(i, 1); groups.splice(groups.findIndex((g) => g.id === gid), 1); };
@@ -83,7 +83,7 @@ function bootBackground() {
   return { ...f, send, settle };
 }
 
-test("①② open-work：作業の名前の 1 つのまとまりで開き、ほかのまとまりは畳む・2 回目は二重に開かない", async () => {
+test("開く：作業の名前の 1 つのまとまりで開く・ほかのまとまりは畳まない・2 回目は二重に開かない", async () => {
   const b = bootBackground();
   b.groups.push({ id: 50, windowId: 1, title: "ほか", color: "grey", collapsed: false });
   const tabs = [{ url: "https://a.example/" }, { url: "https://b.example/", kind: "ref" }];
@@ -92,35 +92,42 @@ test("①② open-work：作業の名前の 1 つのまとまりで開き、ほ�
   const g = b.groups.find((x) => x.title === "→ 記事を書く");
   assert.ok(g, "作業の名前のまとまりがある");
   assert.equal(g.color, "red"); assert.equal(g.collapsed, false);
-  assert.equal(b.groups.find((x) => x.id === 50).collapsed, true, "ほかのまとまりは畳む");
-  assert.equal(b.tabs.filter((t) => t.groupId === g.id).length, 2);
+  assert.equal(b.groups.find((x) => x.id === 50).collapsed, false, "ほかのまとまりは畳まない（Naoki 12/14：作業中にほかのタブを閉じる必要はない）");
   const again = await b.send({ type: "wk-open", reqId: "r2", work: { id: ID, title: "記事を書く", state: "naoki" }, tabs, windowId: 1 });
   assert.equal(again.opened, 0); assert.equal(again.already, true);
   assert.equal(b.tabs.length, 2, "二重に開かない");
-  const bad = await b.send({ type: "wk-open", work: { id: "x" }, tabs });
-  assert.equal(bad.ok, false);
+  assert.equal((await b.send({ type: "wk-open", work: { id: "x" }, tabs })).ok, false);
 });
 
-test("③ まとまりの中が変わったら送る待ちに置き、閉じたら閉じる前の中身を最後に送る", async () => {
+test("今のまとまりを渡す：窓ごと・まとまりとまとまりに入っていないタブ・http(s) だけ・結んだ作業の id つき", async () => {
   const b = bootBackground();
   await b.send({ type: "wk-open", reqId: "r", work: { id: ID, title: "T", state: "running" }, tabs: [{ url: "https://a/" }], windowId: 1 });
-  await b.settle();
-  assert.equal(Object.keys(b.store["wk:pending"] || {}).length, 0, "開いた中身は台帳と同じなので送らない");
-  const gid = b.groups[0].id;
-  await b.chrome.tabs.group({ tabIds: [(await b.chrome.tabs.create({ windowId: 1, url: "https://c/" })).id], groupId: gid });
-  b.listeners.tu[0](0, { url: "https://c/" }); await b.settle();
-  assert.deepEqual(b.store["wk:pending"][ID].tabs.map((t) => t.url), ["https://a/", "https://c/"]);
-  assert.equal(b.store["wk:pending"][ID].closed, false);
-  // 送れた（パネルが待ちを外し、送り済みの印を付けた）とする
-  b.store["wk:saved"][ID] = W.sig(b.store["wk:pending"][ID].tabs); delete b.store["wk:pending"][ID];
-  // まとまりを閉じる：タブが 1 本ずつ消えても、閉じる前の中身を送る
-  await b.chrome.tabs.group({ tabIds: [(await b.chrome.tabs.create({ windowId: 1, url: "https://d/" })).id], groupId: gid });
-  b.listeners.tu[0](0, { url: "https://d/" }); await b.settle();
-  b.closeGroup(gid);
-  b.listeners.gr[0]({ id: gid }); await b.settle();
-  assert.deepEqual(b.store["wk:pending"][ID].tabs.map((t) => t.url), ["https://a/", "https://c/", "https://d/"]);
-  assert.equal(b.store["wk:pending"][ID].closed, true);
-  assert.equal(Object.keys(b.store["wk:groups"]).length, 0, "閉じたまとまりの結びは外す");
+  await b.chrome.tabs.create({ windowId: 1, url: "https://loose/" });
+  await b.chrome.tabs.create({ windowId: 1, url: "chrome://settings/" });
+  const r = await b.send({ type: "wk-list", windowId: 1 });
+  assert.equal(r.ok, true);
+  const w = plain(r.windows[0]);
+  assert.equal(w.here, true);
+  assert.deepEqual(w.groups.map((g) => [g.title, g.workId, g.tabs.map((t) => t.url)]), [["T", ID, ["https://a/"]]]);
+  assert.deepEqual(w.loose.map((t) => t.url), ["https://loose/"]);
+});
+
+test("保存したまとまりを作業に結ぶ・まとまりに入っていないタブは束ねて結ぶ（タブは閉じない）", async () => {
+  const b = bootBackground();
+  b.groups.push({ id: 60, windowId: 1, title: "調べもの", color: "grey", collapsed: false });
+  const t1 = await b.chrome.tabs.create({ windowId: 1, url: "https://x/" }); t1.groupId = 60;
+  const r = await b.send({ type: "wk-link", work: { id: ID, title: "調べもの", state: "rest" }, groupId: 60 });
+  assert.equal(r.ok, true);
+  assert.equal(b.groups.find((g) => g.id === 60).title, "◌ 調べもの");
+  assert.equal(b.store["wk:groups"]["60"], ID);
+  const t2 = await b.chrome.tabs.create({ windowId: 1, url: "https://y/" });
+  const r2 = await b.send({ type: "wk-link", work: { id: ID2, title: "新しい作業", state: "rest" }, tabIds: [t2.id], windowId: 1 });
+  assert.equal(r2.ok, true);
+  assert.equal(b.tabs.length, 2, "タブは閉じない");
+  assert.ok(b.groups.find((g) => g.title === "◌ 新しい作業"));
+  assert.equal((await b.send({ type: "wk-link", work: { id: "bad" }, groupId: 60 })).ok, false);
+  const ids = await b.send({ type: "wk-open-ids" });
+  assert.deepEqual(plain(ids.ids).sort(), [ID, ID2].sort());
 });
 
 test("④ haAku から届いた状態で、まとまりの名前の頭の形と色を直す", async () => {
@@ -141,7 +148,7 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.24.0");
+  assert.equal(m.version, "1.25.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.equal(m.content_scripts, undefined);

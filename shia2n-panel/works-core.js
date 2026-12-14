@@ -1,6 +1,6 @@
 /**
  * 作業を呼び出すとタブが開くツール 便③（2026-12-14 開発部・統括 07:2x の決め）。シアニンパネル 1.24.0。
- * 作業のまとまりの、Chrome に依らない部分（background.js と試験 test/panel-works.test.mjs が読む）。
+ * 作業のまとまりの、Chrome に依らない部分（background.js と試験 test/panel-works.test.mjs が読む）。1.25.0（便A）で今の窓の形（shapeWindow）を足した。
  *   ・haAku の細い画面から届いた open-work を確かめる
  *   ・まとまりの名前（頭に状態の形・稼働と同じ 5 つの言葉）と色
  *   ・まとまりの今のタブを、保存する形にそろえる（http・https だけ・50 件まで）
@@ -69,6 +69,26 @@
   /** 同じ中身か（保存し直さないため）。住所と並びと種類だけを見る（名前は読み込みのたびに変わるので見ない） */
   const sig = (tabs) => (tabs || []).map((t) => t.kind + "|" + t.url).join("\n");
 
-  root.S2PWorks = { STATES, groupTitle, bareTitle, cleanTabs, parseOpenWork, snapshot, sig, stateOf, MAX_TABS };
+  /** 作業の形（id・名前・状態）を確かめる。だめなら null */
+  function parseWork(w) {
+    const id = String((w && w.id) || "");
+    if (!UUID.test(id)) return null;
+    return { id, title: String(w.title || "作業").slice(0, 100), state: STATES[w.state] ? w.state : "rest" };
+  }
+
+  /** 1 つの窓の今：まとまり（結んだ作業の id つき）と、まとまりに入っていないタブ。http・https のタブだけを出す */
+  function shapeWindow(win, groups, tabs, links, hereId) {
+    const web = [...tabs].sort((a, b) => a.index - b.index)
+      .map((t) => ({ id: t.id, url: t.url || t.pendingUrl || "", title: t.title || "", groupId: t.groupId, active: !!t.active }))
+      .filter((t) => /^https?:\/\//i.test(t.url));
+    return {
+      id: win.id, here: win.id === hereId,
+      groups: groups.map((g) => ({ id: g.id, title: bareTitle(g.title) || "名前のないまとまり", color: g.color, workId: (links && links[g.id]) || null,
+        tabs: web.filter((t) => t.groupId === g.id).map(({ id, url, title }) => ({ id, url, title })) })).filter((g) => g.tabs.length),
+      loose: web.filter((t) => t.groupId === -1).map(({ id, url, title, active }) => ({ id, url, title, active })),
+    };
+  }
+
+  root.S2PWorks = { STATES, groupTitle, bareTitle, cleanTabs, parseOpenWork, parseWork, shapeWindow, snapshot, sig, stateOf, MAX_TABS };
   if (typeof module !== "undefined" && module.exports) module.exports = root.S2PWorks;
 })(typeof globalThis !== "undefined" ? globalThis : this);
