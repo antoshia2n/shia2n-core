@@ -1,4 +1,4 @@
-// シアニンパネル 1.24.0（便③）・1.25.0（作り直し 便A・2026-12-14）の試験。
+// シアニンパネル 1.24.0（便③）・1.25.0（作り直し 便A・2026-12-14）・1.26.0（便C・TaskMaster から開く）の試験。
 // works-core.js（Chrome に依らない部分）と、background.js を偽の chrome で動かして、まとまりで開く・今のまとまりを渡す・結ぶ・状態の形を確かめる。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -161,8 +161,33 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.25.0");
+  assert.equal(m.version, "1.26.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.equal(m.content_scripts, undefined);
+});
+
+test("TaskMaster の受け口（1.26.0・便C）：TaskMaster の枠からの open-work だけを開く", async () => {
+  const fs = await import("node:fs");
+  const vm = await import("node:vm");
+  const src = fs.readFileSync(new URL("../shia2n-panel/bridge-taskmaster.js", import.meta.url), "utf8");
+  const html = fs.readFileSync(new URL("../shia2n-panel/panel.html", import.meta.url), "utf8");
+  assert.ok(html.includes('<script src="bridge-taskmaster.js"></script>'));
+  const tmFrame = { contentWindow: { posted: [], postMessage(m, o) { this.posted.push([m, o]); } } };
+  const sent = [];
+  let onMsg = null;
+  const win = {
+    S2P: { frameOf: (k) => (k === "taskmaster" ? tmFrame : null) },
+    S2PWorks: { parseOpenWork: (d) => (d.src === "haaku-panel" && d.work?.id ? { work: d.work, tabs: d.tabs } : null) },
+  };
+  const ctx = { window: win, addEventListener: (t, f) => { if (t === "message") onMsg = f; },
+    chrome: { windows: { getCurrent: (cb) => cb({ id: 7 }) }, runtime: { sendMessage: async (m) => { sent.push(m); return { ok: true, opened: 2 }; } } } };
+  vm.runInNewContext(src, ctx);
+  const msg = { src: "taskmaster-panel", type: "open-work", reqId: "r1", work: { id: "w", title: "T", state: "rest" }, tabs: [{ url: "https://a/" }] };
+  await onMsg({ origin: "https://evil.example", source: tmFrame.contentWindow, data: msg });
+  await onMsg({ origin: "https://taskmaster.shia2n.jp", source: {}, data: msg });
+  assert.equal(sent.length, 0, "ほかの住所・ほかの枠からは受けない");
+  await onMsg({ origin: "https://taskmaster.shia2n.jp", source: tmFrame.contentWindow, data: msg });
+  assert.equal(sent.length, 1); assert.equal(sent[0].type, "wk-open"); assert.equal(sent[0].windowId, 7);
+  assert.deepEqual(JSON.parse(JSON.stringify(tmFrame.contentWindow.posted[0])), [{ src: "shia2n-panel", type: "open-work-ok", reqId: "r1", opened: 2 }, "https://taskmaster.shia2n.jp"]);
 });
