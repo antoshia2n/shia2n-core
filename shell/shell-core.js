@@ -82,7 +82,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 a{color:inherit}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--accent,#f59e0b);outline-offset:2px;border-radius:8px}
-.bar{display:flex;align-items:center;gap:2px}
+.bar{display:flex;align-items:center;gap:2px;flex:none;flex-wrap:nowrap}
 .ib{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;color:var(--muted,#6b6259)}
 .ib:hover,.ib[aria-expanded="true"]{background:var(--soft,#f7f3ee);color:var(--fg,#1a1a1a)}
 .av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;margin-left:4px;overflow:hidden;background:var(--ink,#1a1a1a);color:var(--on-ink,#fff);font-weight:700;font-size:13px;box-shadow:0 0 0 2px var(--panel,#fff),0 0 0 3px var(--line,#e6dfd6)}
@@ -90,7 +90,6 @@ a{color:inherit}
 .ch{font-size:12px;font-weight:600;line-height:1;padding:4px 8px;margin-right:4px;border-radius:999px;color:var(--accent,#5e5ce6);border:1px solid currentColor;white-space:nowrap;user-select:none}
 .av.member{box-shadow:0 0 0 2px var(--panel,#fff),0 0 0 4px var(--accent,#f59e0b)}
 .pill{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;background:var(--accent-bg,#fef3c7);color:var(--accent-ink,#b45309);margin-right:6px;white-space:nowrap}
-@media (max-width:640px){.wide{display:none}}
 /* ガイドあり・なし（1.16.0）。cfg.guide を渡したアプリだけに出す */
 .gsw{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px 0 11px;margin-right:4px;border-radius:999px;border:1px solid var(--line,#e6dfd6);background:var(--panel,#fff);font-size:12px;font-weight:700;color:var(--fg,#1a1a1a);white-space:nowrap}
 .gsw .tr{width:28px;height:16px;border-radius:8px;background:#a39a90;position:relative;transition:background .15s}
@@ -99,6 +98,16 @@ a{color:inherit}
 .gsw[aria-checked="true"] .tr::after{left:14px}
 .gsw .st{font-weight:600;color:var(--muted,#6b6259);min-width:2em;text-align:left}
 @media (max-width:640px){.gsw .lb{display:none}}
+/* スマホ・指で触る画面（1.22.0・スマホ対応③ 決まり 10・13）：「？」と「アプリ一覧」も出したまま、上の帯の右端に 1 行で並べる。
+   押せる範囲は 44px にし、見た目は 32px のまま（透明の縁 6px で押せる範囲だけ広げる）。マウスの広い画面（1280px）は変えない */
+@media (max-width:640px),(pointer:coarse){
+.bar{gap:0}
+.ib{width:44px;height:44px;border:6px solid transparent;background-clip:padding-box;border-radius:14px}
+.bar .av{width:44px;height:44px;margin-left:2px;border:6px solid transparent;background-clip:padding-box;box-shadow:none;outline:1px solid var(--line,#e6dfd6);outline-offset:-4px}
+.bar .av.member{outline:2px solid var(--accent,#f59e0b)}
+.bar .av:focus-visible{outline:2px solid var(--accent,#f59e0b);outline-offset:-4px}
+.gsw{height:44px;margin-right:0;border-width:6px 0;border-color:transparent;background-clip:padding-box;box-shadow:inset 0 0 0 1px var(--line,#e6dfd6)}
+}
 
 .pop:focus,.drawer:focus,.bub:focus{outline:none}
 .pop{position:fixed;z-index:2147483000;min-width:280px;max-width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 80px);overflow:auto;background:var(--panel,#fff);border:1px solid var(--line,#e6dfd6);border-radius:14px;box-shadow:var(--shadow,0 1px 2px rgba(60,40,20,.05),0 8px 24px rgba(60,40,20,.09));padding:6px}
@@ -179,6 +188,10 @@ summary{cursor:pointer;font-size:13px;font-weight:700;padding:8px 0}
 .hint .go{background:var(--accent,#f59e0b);color:#1a1a1a}
 .hint .ghost{background:transparent;color:inherit;border-color:rgba(255,255,255,.35)}
 .hint::before{content:"";position:absolute;top:-6px;right:var(--ax,16px);width:12px;height:12px;background:inherit;transform:rotate(45deg);border-radius:2px}
+/* スマホ（1.22.0・決まり 14）：「はじめての方へ」は画面の下に出す（右上の下に出すと、タブや本題を隠すため） */
+.hint.sheet{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));width:auto}
+.hint.sheet::before{display:none}
+.hint.sheet .go,.hint.sheet .ghost{min-height:44px;padding:0 14px}
 `;
 
 function h(tag, attrs, ...kids) {
@@ -234,8 +247,8 @@ export function mountAppShell(cfg = {}) {
   const sr = slotHost.attachShadow({ mode: "open" });
   sr.append(h("style", { html: CSS }));
   const pill = h("button", { class: "pill", type: "button", hidden: true, title: "押すと自分の見え方に戻ります" }, "会員の目");
-  const bHelp = h("button", { class: "ib wide", type: "button", "aria-label": "使い方（マニュアル）", title: "使い方（マニュアル）", "aria-haspopup": "dialog", "aria-expanded": "false", html: SVG.help });
-  const bApps = h("button", { class: "ib wide", type: "button", "aria-label": "アプリ一覧", title: "アプリ一覧", "aria-haspopup": "dialog", "aria-expanded": "false", html: SVG.apps });
+  const bHelp = h("button", { class: "ib", type: "button", "aria-label": "使い方（マニュアル）", title: "使い方（マニュアル）", "aria-haspopup": "dialog", "aria-expanded": "false", html: SVG.help });
+  const bApps = h("button", { class: "ib", type: "button", "aria-label": "アプリ一覧", title: "アプリ一覧", "aria-haspopup": "dialog", "aria-expanded": "false", html: SVG.apps });
   const bMe = h("button", { class: "av", type: "button", "aria-label": "アカウント", "aria-haspopup": "dialog", "aria-expanded": "false" });
   const chMark = isNextChannel() ? h("span", { class: "ch", title: "シアニン用の最新版で開いています。生徒は生徒用の版を見ています" }, "最新版") : null;
   /* ガイドあり・なし（2026-11-08・1.16.0）：はじめて開いた人は「あり」。「？」は各アプリが shell/guide.js で置く（1.17.0） */
@@ -670,13 +683,18 @@ export function mountAppShell(cfg = {}) {
     const target = bHelp.offsetParent ? bHelp : bMe;
     if (!target.isConnected || !target.getClientRects().length) return;
     const r = target.getBoundingClientRect();
-    hintEl = h("div", { class: "hint", role: "status" }, (Array.isArray(cfg.tours) && cfg.tours.length ? "はじめての方へ。使い方と、画面の上の案内はここから開けます。" : "はじめての方へ。使い方はここから開けます。"),
+    /* スマホの幅では画面の下に出す（右上の下に出すと、タブ・主なボタン・本題を隠すため・1.22.0） */
+    let sheet = false;
+    try { sheet = matchMedia("(max-width:640px)").matches; } catch { sheet = false; }
+    const where = sheet ? "右上の「？」から" : "ここから";
+    hintEl = h("div", { class: "hint" + (sheet ? " sheet" : ""), role: "status" }, (Array.isArray(cfg.tours) && cfg.tours.length ? "はじめての方へ。使い方と、画面の上の案内は" + where + "開けます。" : "はじめての方へ。使い方は" + where + "開けます。"),
       h("div", { class: "row" },
         h("button", { class: "ghost", type: "button", onclick: dismissHint }, "閉じる"),
         (Array.isArray(cfg.tours) && cfg.tours.length
           ? h("button", { class: "go", type: "button", onclick: () => { dismissHint(); openManual("b", bHelp); } }, "案内を見る")
           : h("button", { class: "go", type: "button", onclick: () => { dismissHint(); openManual("a", bHelp); } }, "使い方を見る"))));
     lr.appendChild(hintEl);
+    if (sheet) return;
     const w = 250; const x = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
     hintEl.style.left = x + "px"; hintEl.style.top = r.bottom + 10 + "px";
     hintEl.style.setProperty("--ax", Math.max(10, r.right - x - r.width / 2 - 6) + "px");
