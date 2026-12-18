@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider } from "firebase/auth";
 import { T } from "../tokens.js";
-import { solidBtn } from "../styles.js";
+import { solidBtn, ghostBtn } from "../styles.js";
 import { passesGate } from "./access-rule.js";
+import { googleProvider, relogin, currentEmail, NO_ACCESS_STYLE } from "./no-access.js";
 
 // 2026-12-10 #254：権利が無い人はポータル（12/8 に閉じた）へ送らず、この画面で止める。道はマイページ（生徒の窓口・10/29 確定）へ 1 本だけ
 export const MYPAGE_URL = "https://lab.shia2n.jp/app";
@@ -31,6 +32,7 @@ export function createAuthGuard(fb) {
   function LoginScreen(props) { return <LoginScreenBase auth={auth} {...props} />; }
   return function AuthGuard({ appId, appName, children }) {
   const [state, setState] = useState("loading");
+  const [email, setEmail] = useState("");
 
   useEffect(() => {
     if (!appId) {
@@ -39,7 +41,8 @@ export function createAuthGuard(fb) {
       return;
     }
     const unsub = onAuthStateChanged(auth, async (user) => {
-      if (!user) { setState("login"); return; }
+      if (!user) { setEmail(""); setState("login"); return; }
+      setEmail(currentEmail(user));
       try {
         const ok = await checkAccess(fb, user, appId);
         if (ok) {
@@ -57,20 +60,23 @@ export function createAuthGuard(fb) {
 
   if (state === "loading") return <Loading />;
   if (state === "ok")      return children;
-  if (state === "denied")  return <NoAccess auth={auth} appName={appName ?? appId} />;
+  if (state === "denied")  return <NoAccess auth={auth} email={email} appName={appName ?? appId} />;
   return <LoginScreen appName={appName ?? appId} isError={state === "error"} />;
   };
 }
 
-function NoAccess({ auth, appName }) {
+// 2026-12-18 スマホ対応④：入っているメールを出し、「別のアカウントで入り直す」で Google のアカウント選びを出す（ほかの住所へは自動で飛ばない）
+function NoAccess({ auth, email, appName }) {
+  const S = NO_ACCESS_STYLE;
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: T.bg, padding: 24 }}>
-      <div role="alert" style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 14, maxWidth: 420 }}>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: T.bg, padding: 24, boxSizing: "border-box" }}>
+      <div role="alert" style={{ ...S.box, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
         <div style={{ fontWeight: 800, fontSize: 22, letterSpacing: -0.5 }}>{appName}</div>
         <div style={{ fontSize: 15, lineHeight: 1.7 }}>このアプリを使う許可がありません。</div>
-        <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.7 }}>会員の方は、マイページから使えるアプリを開いてください。</div>
-        <a href={MYPAGE_URL} style={{ ...solidBtn(T.text), padding: "12px 24px", minHeight: 44, display: "inline-flex", alignItems: "center", textDecoration: "none" }}>マイページへ</a>
-        <button onClick={() => signOut(auth)} style={{ background: "none", border: "none", color: T.muted, fontSize: 13, textDecoration: "underline", cursor: "pointer", minHeight: 44 }}>別のアカウントで入り直す</button>
+        {email && <div style={{ ...S.email, color: T.text }}>入っているアカウント：{email}</div>}
+        <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.7 }}>会員の方は、マイページから使えるアプリを開いてください。ちがうアカウントで入っていたときは、入り直してください。</div>
+        <a href={MYPAGE_URL} style={{ ...solidBtn(T.text), ...S.button, padding: "12px 24px", justifyContent: "center", textDecoration: "none" }}>マイページへ</a>
+        <button type="button" onClick={() => relogin({ auth, signOut, signInWithPopup, GoogleAuthProvider })} style={{ ...ghostBtn, ...S.button, padding: "12px 24px", justifyContent: "center", color: T.text }}>別のアカウントで入り直す</button>
       </div>
     </div>
   );
@@ -89,7 +95,7 @@ function LoginScreenBase({ auth, appName, isError }) {
   const signIn = async () => {
     setLoading(true);
     try {
-      await signInWithPopup(auth, new GoogleAuthProvider());
+      await signInWithPopup(auth, googleProvider(GoogleAuthProvider)); // 毎回アカウント選びを出す（2026-12-18）
     } catch {
       setLoading(false);
     }
