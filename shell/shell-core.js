@@ -22,6 +22,7 @@ import { APP_ICONS, hostOf, iconSvg } from "./icons.js";
 import { appListedFor } from "./app-access.js";
 import { ALL_APPS, readRecent, touchRecent, sortByRecent, memberAppItems } from "./all-apps.js";
 import { guideOn, setGuide, onGuide, ensureGuideCss } from "./guide.js";
+import { bottomBarInset } from "./bottom-bar.js";
 export { guideOn, setGuide, onGuide, guideHelp, ensureGuideCss, GUIDE_CSS } from "./guide.js";
 
 export const PORTAL_URL = "https://portal.shia2n.jp"; // 閉じた住所。外から読むアプリのために名前だけ残す（1.20.3）
@@ -190,6 +191,9 @@ summary{cursor:pointer;font-size:13px;font-weight:700;padding:8px 0}
 .hint::before{content:"";position:absolute;top:-6px;right:var(--ax,16px);width:12px;height:12px;background:inherit;transform:rotate(45deg);border-radius:2px}
 /* スマホ（1.22.0・決まり 14）：「はじめての方へ」は画面の下に出す（右上の下に出すと、タブや本題を隠すため） */
 .hint.sheet{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));width:auto}
+/* 1.24.0（決まり 14）：アプリの下のタブの帯に重ならない。--bb は外枠が測った帯の高さ（safe-area を含む）。
+   測れないときは、アプリが :root に置く --s2-bottom-bar（帯の高さ・safe-area を除く）と safe-area を足す */
+.hint.sheet{bottom:calc(12px + var(--bb, calc(var(--s2-bottom-bar, 0px) + env(safe-area-inset-bottom, 0px))))}
 .hint.sheet::before{display:none}
 .hint.sheet .go,.hint.sheet .ghost{min-height:44px;padding:0 14px}
 `;
@@ -677,6 +681,19 @@ export function mountAppShell(cfg = {}) {
   /* ---- はじめて開いた人へ：「？」の下に 1 回だけ出す ---- */
   let hintEl = null, hintT = null;
   function dismissHint() { if (hintEl) { hintEl.remove(); hintEl = null; } store.set(HINTKEY, "1"); }
+  /* スマホの下に出すとき、アプリの下のタブの帯より上に置く（1.24.0・決まり 14）。
+     帯を測れたら帯の上端の 12px 上（帯の safe-area も含む）。測れなければ CSS の --s2-bottom-bar と safe-area で置く。
+     画面を回す・帯が後から出る、に合わせて置き直す。外したら見張りもやめる */
+  function placeSheet(el) {
+    const set = () => {
+      if (!el.isConnected) { removeEventListener("resize", set); return; }
+      const bb = bottomBarInset({ skip: [layerHost, slotHost] });
+      if (bb > 0) el.style.setProperty("--bb", bb + "px"); else el.style.removeProperty("--bb");
+    };
+    set();
+    addEventListener("resize", set);
+    requestAnimationFrame(set);
+  }
   function maybeHint() {
     hintT = null;
     if (hintEl || store.get(HINTKEY) || open || !bHelp.isConnected) return;
@@ -694,7 +711,7 @@ export function mountAppShell(cfg = {}) {
           ? h("button", { class: "go", type: "button", onclick: () => { dismissHint(); openManual("b", bHelp); } }, "案内を見る")
           : h("button", { class: "go", type: "button", onclick: () => { dismissHint(); openManual("a", bHelp); } }, "使い方を見る"))));
     lr.appendChild(hintEl);
-    if (sheet) return;
+    if (sheet) { placeSheet(hintEl); return; }
     const w = 250; const x = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
     hintEl.style.left = x + "px"; hintEl.style.top = r.bottom + 10 + "px";
     hintEl.style.setProperty("--ax", Math.max(10, r.right - x - r.width / 2 - 6) + "px");
