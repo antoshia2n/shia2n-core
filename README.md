@@ -20,6 +20,8 @@ Naoki の全アプリで共有する中核モジュール。AuthGuard、Firebase
 
 ### 認証
 
+1.23.0（2026-12-18 スマホ対応④）：AuthGuard の権利が無い画面に、いま入っているメールアドレスと「別のアカウントで入り直す」（押す所 44px・幅いっぱいで 390px でも崩れない）を出した。入り直すと Google のアカウント選び（prompt=select_account）が出る。ふつうのログインの画面でも毎回アカウント選びを出す。「マイページへ」の道はそのまま。ほかの住所へ自動で飛ばす処理は無い（試験で確かめる）。試験できる部分は auth/no-access.js に分けた。各アプリは package-lock.json の shia2n-core を取り込み直して出し直すと効く（生徒用の版は release-stable を走らせ直す）
+
 1.22.0（2026-12-18 スマホ対応③）：外枠をスマホの幅で直した。640px より狭くても「？」と「アプリ一覧」を消さず、上の帯の右端に 1 行で並べる（決まり 10）。スマホと指で触る画面では、「ガイド」のスイッチ・アカウントの丸・「？」・「アプリ一覧」の押せる範囲を 44px にし、見た目は 32px のまま（決まり 13）。「はじめての方へ」はスマホの幅では画面の下に出す（タブや本題を隠さない・決まり 14）。マウスの広い画面の見た目は変えない。各アプリは package-lock.json の shia2n-core を取り込み直して出し直すと効く（生徒用の版は release-stable を走らせ直す）
 
 1.19.2（2026-12-07 #253）：門番の住所を shia2n-mcp.gameister1.workers.dev から manager.shia2n.jp に移した（shell/source-core.js の GATE_URL・auth/AuthGuard-core.jsx・シアニンパネルの bridge-manager.js の ORIGINS）。workers.dev は 12/7 に閉じたため。各アプリは shia2n-core を取り込み直して出し直すと効く
