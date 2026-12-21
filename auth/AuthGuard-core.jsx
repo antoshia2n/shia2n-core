@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider } from "firebase/auth";
+import { getRedirectResult, signInWithRedirect } from "firebase/auth";
+import { mode, login, finishRedirect } from "./home-login.js";
 import { T } from "../tokens.js";
 import { solidBtn, ghostBtn } from "../styles.js";
 import { passesGate } from "./access-rule.js";
@@ -33,6 +35,7 @@ export function createAuthGuard(fb) {
   return function AuthGuard({ appId, appName, children }) {
   const [state, setState] = useState("loading");
   const [email, setEmail] = useState("");
+  const [returnFailed, setReturnFailed] = useState(false);
 
   useEffect(() => {
     if (!appId) {
@@ -40,6 +43,10 @@ export function createAuthGuard(fb) {
       setState("error");
       return;
     }
+    let active = true;
+    finishRedirect(mode, auth, getRedirectResult).catch(() => {
+      if (active) setReturnFailed(true);
+    });
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) { setEmail(""); setState("login"); return; }
       setEmail(currentEmail(user));
@@ -55,18 +62,20 @@ export function createAuthGuard(fb) {
         setState("error");
       }
     });
-    return unsub;
+    return () => { active = false; unsub(); };
   }, [appId]);
 
   if (state === "loading") return <Loading />;
   if (state === "ok")      return children;
   if (state === "denied")  return <NoAccess auth={auth} email={email} appName={appName ?? appId} />;
-  return <LoginScreen appName={appName ?? appId} isError={state === "error"} />;
+  return <LoginScreen appName={appName ?? appId} isError={returnFailed || state === "error"} />;
   };
 }
 
 // 2026-12-18 スマホ対応④：入っているメールを出し、「別のアカウントで入り直す」で Google のアカウント選びを出す（ほかの住所へは自動で飛ばない）
-function NoAccess({ auth, email, appName }) {
+export function NoAccess({ auth, email, appName }) {
+  const reopen = (client, provider) => login(mode,
+    () => signInWithPopup(client, provider), () => signInWithRedirect(client, provider));
   const S = NO_ACCESS_STYLE;
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: T.bg, padding: 24, boxSizing: "border-box" }}>
@@ -76,13 +85,13 @@ function NoAccess({ auth, email, appName }) {
         {email && <div style={{ ...S.email, color: T.text }}>入っているアカウント：{email}</div>}
         <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.7 }}>会員の方は、マイページから使えるアプリを開いてください。ちがうアカウントで入っていたときは、入り直してください。</div>
         <a href={MYPAGE_URL} style={{ ...solidBtn(T.text), ...S.button, padding: "12px 24px", justifyContent: "center", textDecoration: "none" }}>マイページへ</a>
-        <button type="button" onClick={() => relogin({ auth, signOut, signInWithPopup, GoogleAuthProvider })} style={{ ...ghostBtn, ...S.button, padding: "12px 24px", justifyContent: "center", color: T.text }}>別のアカウントで入り直す</button>
+        <button type="button" onClick={() => relogin({ auth, signOut, signInWithPopup: reopen, GoogleAuthProvider })} style={{ ...ghostBtn, ...S.button, padding: "12px 24px", justifyContent: "center", color: T.text }}>別のアカウントで入り直す</button>
       </div>
     </div>
   );
 }
 
-function Loading() {
+export function Loading() {
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: T.bg, fontSize: 13, color: T.muted }}>
       読み込み中...
@@ -90,12 +99,13 @@ function Loading() {
   );
 }
 
-function LoginScreenBase({ auth, appName, isError }) {
+export function LoginScreenBase({ auth, appName, isError }) {
   const [loading, setLoading] = useState(false);
   const signIn = async () => {
     setLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider(GoogleAuthProvider)); // 毎回アカウント選びを出す（2026-12-18）
+      await login(mode, () => signInWithPopup(auth, googleProvider(GoogleAuthProvider)),
+        () => signInWithRedirect(auth, googleProvider(GoogleAuthProvider)));
     } catch {
       setLoading(false);
     }
