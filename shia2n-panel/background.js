@@ -161,6 +161,15 @@ chrome.tabGroups.onCreated.addListener(pingOpen);
 const openingSagyo = new Set();
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !m) return false;
+  if (m.source === "sagyo-page" || sender.tab && !sender.url?.startsWith("chrome-extension://" + chrome.runtime.id + "/")) {
+    if (m.source !== "sagyo-page" || m.type !== "wk-open" || sender.frameId !== 0 ||
+        !Number.isInteger(sender.tab?.windowId) || sender.tab.windowId < 0) return false;
+    try {
+      const u = new URL(sender.url);
+      if (u.protocol !== "https:" || u.origin !== "https://sagyo.shia2n.jp") return false;
+    } catch { return false; }
+    m = { ...m, source: "sagyo-panel", windowId: sender.tab.windowId };
+  }
   const run = (p) => { p.then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) })); return true; };
   if (m.type === "wk-open") {
     const p = W.parseOpenWork({ src: "haaku-panel", type: "open-work", reqId: m.reqId, work: m.work, tabs: m.tabs });

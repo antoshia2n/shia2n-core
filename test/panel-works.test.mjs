@@ -79,7 +79,7 @@ function bootBackground() {
   ctx.importScripts = (name) => vm.runInContext(readFileSync(new URL("../shia2n-panel/" + name, import.meta.url), "utf8"), ctx);
   vm.createContext(ctx);
   vm.runInContext(readFileSync(new URL("../shia2n-panel/background.js", import.meta.url), "utf8"), ctx);
-  const send = (m) => new Promise((resolve) => { const keep = f.listeners.message[0](m, { id: "me" }, resolve); if (!keep) resolve(undefined); });
+  const send = (m, sender = { id: "me" }) => new Promise((resolve) => { const keep = f.listeners.message[0](m, sender, resolve); if (!keep) resolve(undefined); });
   const settle = async () => { await new Promise((r) => setImmediate(r)); if (ctx.__snap) { const fn = ctx.__snap; ctx.__snap = null; await fn(); } await new Promise((r) => setTimeout(r, 5)); };
   return { ...f, send, settle };
 }
@@ -161,10 +161,10 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.27.0");
+  assert.equal(m.version, "1.28.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
-  assert.equal(m.content_scripts, undefined);
+  assert.deepEqual(m.content_scripts, [{ matches: ["https://sagyo.shia2n.jp/*"], js: ["works-core.js", "bridge-sagyo.js"], all_frames: false }]);
 });
 
 test("TaskMaster の受け口（1.26.0・便C）：TaskMaster の枠からの open-work だけを開く", async () => {
@@ -198,7 +198,7 @@ const sagyoMessage = {
   work: { id: ID, title: "試験作業", state: "running" },
   tabs: [1,2,3,4].map(n => ({ title: "ページ" + n, url: "https://example.invalid/" + n, kind: "work" })),
 };
-function sagyoBridge(send) {
+function sagyoBridge(send, page = false) {
   const posted = [], sent = [];
   const source = { postMessage: (m, o) => posted.push([plain(m), o]) };
   const frame = { contentWindow: source };
@@ -207,7 +207,7 @@ function sagyoBridge(send) {
   const chrome = { windows: { getCurrent: async () => ({ id: 1 }) },
     runtime: { sendMessage: m => { sent.push(m); return send(m); } } };
   vm.runInNewContext(readFileSync(new URL("../shia2n-panel/bridge-sagyo.js", import.meta.url), "utf8"), {
-    window: { S2PWorks: W, S2P: api }, chrome, URL,
+    window: page ? Object.assign(source, { top: source, location: { origin: sagyoOrigin }, S2PWorks: W }) : { S2PWorks: W, S2P: api }, chrome, URL,
     addEventListener: (type, fn) => { if (type === "message") onMessage = fn; },
   });
   const emit = (data = sagyoMessage, extra = {}) => onMessage({ origin: sagyoOrigin, source, data, ...extra });
@@ -395,4 +395,28 @@ test("途中でタブが別の用途に変化、または保存した番号を�
     assert.deepEqual(b.tabs, before);
     assert.equal(b.groups.length, 0);
   }
+});
+
+test("通常タブは本人の最上位フレーム、送り手の窓、同一要求は一度だけ", async () => {
+  const b = sagyoBackground();
+  const sender = { id: "me", frameId: 0, url: sagyoOrigin + "/", tab: { windowId: 7 } };
+  const p = sagyoBridge(m => b.send(m, sender), true);
+  await p.emit(undefined, { origin: sagyoOrigin + ".invalid" });
+  await p.emit(undefined, { source: {} });
+  p.source.top = {};
+  await p.emit();
+  p.source.top = p.source;
+  assert.equal(p.sent.length, 0);
+  const msg = { ...sagyoMessage, windowId: 99, source: "sagyo-page", type: "wk-open" };
+  for (const bad of [{id:"other"}, {url:sagyoOrigin+".invalid"}, {url:"bad"}, {frameId:1}, {tab:null}])
+    await b.send(msg, { ...sender, ...bad });
+  await b.send({ ...msg, source: "sagyo-panel" }, sender);
+  assert.equal(b.tabs.length, 0);
+  await p.emit({ ...sagyoMessage, windowId: 99 });
+  await p.emit();
+  assert.equal(p.sent.length, 1);
+  assert.equal(p.sent[0].windowId, undefined);
+  assert.equal(p.posted.length, 1);
+  assert.equal(b.tabs.length, 4);
+  assert.ok(b.tabs.every(t => t.windowId === 7));
 });
