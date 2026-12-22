@@ -74,7 +74,7 @@ function fakeChrome() {
 }
 function bootBackground() {
   const f = fakeChrome();
-  const ctx = { chrome: f.chrome, console, setTimeout: (fn) => { ctx.__snap = fn; return 1; }, clearTimeout: () => {}, structuredClone };
+  const ctx = { chrome: f.chrome, console, URL, crypto, setTimeout: (fn) => { ctx.__snap = fn; return 1; }, clearTimeout: () => {}, structuredClone };
   ctx.self = ctx; ctx.globalThis = ctx;
   ctx.importScripts = (name) => vm.runInContext(readFileSync(new URL("../shia2n-panel/" + name, import.meta.url), "utf8"), ctx);
   vm.createContext(ctx);
@@ -190,4 +190,199 @@ test("TaskMaster の受け口（1.26.0・便C）：TaskMaster の枠からの op
   await onMsg({ origin: "https://taskmaster.shia2n.jp", source: tmFrame.contentWindow, data: msg });
   assert.equal(sent.length, 1); assert.equal(sent[0].type, "wk-open"); assert.equal(sent[0].windowId, 7);
   assert.deepEqual(JSON.parse(JSON.stringify(tmFrame.contentWindow.posted[0])), [{ src: "shia2n-panel", type: "open-work-ok", reqId: "r1", opened: 2 }, "https://taskmaster.shia2n.jp"]);
+});
+
+const sagyoOrigin = "https://sagyo.shia2n.jp";
+const sagyoMessage = {
+  src: "sagyo-panel", type: "open-work", reqId: ID2,
+  work: { id: ID, title: "試験作業", state: "running" },
+  tabs: [1,2,3,4].map(n => ({ title: "ページ" + n, url: "https://example.invalid/" + n, kind: "work" })),
+};
+function sagyoBridge(send) {
+  const posted = [], sent = [];
+  const source = { postMessage: (m, o) => posted.push([plain(m), o]) };
+  const frame = { contentWindow: source };
+  let onMessage;
+  const api = { frameOf: k => k === "sagyo" ? frame : null, isShown: k => k === "sagyo" };
+  const chrome = { windows: { getCurrent: async () => ({ id: 1 }) },
+    runtime: { sendMessage: m => { sent.push(m); return send(m); } } };
+  vm.runInNewContext(readFileSync(new URL("../shia2n-panel/bridge-sagyo.js", import.meta.url), "utf8"), {
+    window: { S2PWorks: W, S2P: api }, chrome, URL,
+    addEventListener: (type, fn) => { if (type === "message") onMessage = fn; },
+  });
+  const emit = (data = sagyoMessage, extra = {}) => onMessage({ origin: sagyoOrigin, source, data, ...extra });
+  return { emit, source, sent, posted, frame, api, chrome };
+}
+function sagyoBackground() {
+  const b = bootBackground();
+  let session = {};
+  b.chrome.storage.session.get = async key => ({ [key]: structuredClone(session[key]) });
+  b.chrome.storage.session.set = async obj => Object.assign(session, structuredClone(obj));
+  b.loseSession = () => { session = {}; };
+  return b;
+}
+
+test("作業くんの枠と台本を登録し、既定のアプリは維持", () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL("../shia2n-panel/apps.js", import.meta.url), "utf8"), { window });
+  const apps = window.S2P_APPS.panel;
+  assert.equal(apps[0].key, "swipe");
+  assert.deepEqual(plain(apps.filter(x => x.key === "sagyo").map(x => x.url)), [sagyoOrigin + "/panel"]);
+  const html = readFileSync(new URL("../shia2n-panel/panel.html", import.meta.url), "utf8");
+  assert.equal(html.split('src="bridge-sagyo.js"').length, 2);
+});
+
+test("作業くんの表示中の枠・送信元・要求・全URLを確認してから開く", async () => {
+  const p = sagyoBridge(() => null);
+  await p.emit(undefined, { origin: sagyoOrigin + ".invalid" });
+  await p.emit(undefined, { source: {} });
+  for (const bad of [{ src: "taskmaster-panel" }, { type: "wk-close" }, { reqId: "" },
+    { work: { ...sagyoMessage.work, id: "wrong" } }, { tabs: [] }, { tabs: sagyoMessage.tabs.concat(sagyoMessage.tabs) },
+    ...["http://example.invalid", "javascript:void(0)", "https://a@b/", "https://a b/", "https://"].map(url =>
+      ({ tabs: [...sagyoMessage.tabs, { url }] }))]) await p.emit({ ...sagyoMessage, ...bad });
+  p.api.isShown = () => false;
+  await p.emit();
+  assert.equal(p.sent.length, 0);
+  const q = sagyoBridge(() => null);
+  const pending = q.emit();
+  q.frame.contentWindow = {};
+  await pending;
+  assert.equal(q.sent.length, 0);
+});
+
+test("作業くんの4タブを1組にし、再送・別窓同時実行・再表示で二重にしない", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send), q = sagyoBridge(b.send);
+  b.groups.push({ id: 99, title: "試験作業", windowId: 1 });
+  await Promise.all([p.emit(), p.emit(), q.emit({ ...sagyoMessage, reqId: ID })]);
+  await p.emit();
+  assert.equal(p.sent.length, 1);
+  assert.equal(q.posted.length, 0);
+  assert.deepEqual(p.posted, [[{ src: "shia2n-panel", type: "open-work-ok", reqId: ID2, opened: 4, already: false,
+    receipt: { operationId: ID2, workId: ID, complete: true, count: 4 } }, sagyoOrigin]]);
+  assert.equal(b.groups.length, 2);
+  assert.match(b.groups[1].title, /^● 試験作業 〔sg:[a-f0-9]{16}〕$/);
+  assert.ok(b.tabs.every(t => t.groupId === b.groups[1].id));
+  assert.deepEqual(plain((await b.send({ type: "wk-open-ids" })).ids), []);
+  await p.emit({ ...sagyoMessage, reqId: ID });
+  assert.equal(p.posted[1][0].already, true);
+  assert.equal(p.posted[1][0].reqId, ID);
+  assert.equal(p.posted[1][0].receipt.operationId, ID2);
+  assert.equal(p.posted[1][0].opened, 0);
+  assert.equal(b.tabs.length, 4);
+});
+
+test("作業くんの途中失敗・不正応答・枠交替では成功を通知しない", async () => {
+  for (const result of [null, { ok: false }, { ok: true, opened: 3, already: false }, { ok: true, opened: 4, already: true }]) {
+    const p = sagyoBridge(() => result);
+    await p.emit();
+    assert.equal(p.posted.length, 0);
+  }
+  const b = sagyoBackground();
+  b.chrome.tabs.group = async () => { throw Error("failed"); };
+  const p = sagyoBridge(b.send);
+  await p.emit();
+  await p.emit();
+  assert.equal(p.posted.length, 0);
+  assert.equal(b.tabs.length, 4);
+  const q = sagyoBridge(() => { q.frame.contentWindow = {}; return { ok: true, opened: 4, already: false }; });
+  await q.emit();
+  assert.equal(q.posted.length, 0);
+});
+
+const sagyoOpen = (b, id = ID) => b.send({ ...sagyoMessage, source: "sagyo-panel", type: "wk-open",
+  work: { ...sagyoMessage.work, id }, windowId: 1 });
+
+test("セッション消失・番号再利用・同名別作業：印とタブの一致した組だけを表示", async () => {
+  const b = sagyoBackground();
+  await sagyoOpen(b);
+  await sagyoOpen(b, ID2);
+  assert.equal(b.groups.length, 2);
+  assert.notEqual(b.groups[0].title, b.groups[1].title);
+  assert.doesNotMatch(JSON.stringify(b.store), /https:|試験作業|ページ/);
+  b.loseSession();
+  for (const g of b.groups) g.id = 3 - g.id;
+  for (const t of b.tabs) { t.id += 100; t.groupId = 3 - t.groupId; t.active = false; }
+  const other = structuredClone(b.tabs.slice(4));
+  assert.equal((await sagyoOpen(b)).already, true);
+  assert.equal(b.tabs[0].active, true);
+  assert.deepEqual(b.tabs.slice(4), other);
+  assert.equal(b.tabs.length, 8);
+});
+
+test("識別不能・印重複・別URL・番号だけ一致・復元待ちは操作しない", async () => {
+  for (const change of [
+    b => { b.groups[0].title = "● 試験作業"; },
+    b => { b.groups.push({ ...b.groups[0], id: 99 }); },
+    b => { b.tabs[0].url = "https://other.invalid/"; },
+    b => { b.groups[0].title = "他人"; b.tabs[0].url = "https://other.invalid/"; },
+    b => { b.groups.length = 0; b.tabs.length = 0; },
+  ]) {
+    const b = sagyoBackground();
+    await sagyoOpen(b);
+    b.loseSession();
+    change(b);
+    const before = structuredClone([b.groups, b.tabs]);
+    assert.equal((await sagyoOpen(b)).ok, false);
+    assert.deepEqual([b.groups, b.tabs], before);
+  }
+});
+
+test("途中失敗後は作成済みを再利用し、他のタブには触れない", async () => {
+  for (const [api, method, failAt, count] of [
+    ["tabs", "create", 3, 2], ["tabs", "group", 1, 4], ["tabGroups", "update", 1, 4],
+  ]) {
+    const b = sagyoBackground();
+    const other = await b.chrome.tabs.create({ windowId: 1, url: sagyoMessage.tabs[0].url, active: false });
+    const before = structuredClone(other);
+    const original = b.chrome[api][method];
+    let calls = 0;
+    b.chrome[api][method] = async (...args) => {
+      if (++calls === failAt) throw Error("injected");
+      return original(...args);
+    };
+    assert.equal((await sagyoOpen(b)).ok, false);
+    assert.equal(b.tabs.length, count + 1);
+    const ids = b.tabs.map(t => t.id);
+    assert.equal((await sagyoOpen(b)).opened, 4);
+    assert.deepEqual(b.tabs.slice(0, ids.length).map(t => t.id), ids);
+    assert.equal(b.tabs.length, 5);
+    assert.equal(b.groups.length, 1);
+    assert.deepEqual(other, before);
+  }
+});
+
+test("タブ作成結果不明は保留し、完了応答喪失は再表示だけ", async () => {
+  const b = sagyoBackground(), create = b.chrome.tabs.create;
+  b.chrome.tabs.create = async args => { await create(args); throw Error("unknown"); };
+  assert.equal((await sagyoOpen(b)).ok, false);
+  assert.equal((await sagyoOpen(b)).ok, false);
+  assert.equal(b.tabs.length, 1);
+  const c = sagyoBackground();
+  const p = sagyoBridge(async m => { await c.send(m); throw Error("lost"); });
+  await p.emit();
+  assert.equal(p.posted.length, 0);
+  c.loseSession();
+  const q = sagyoBridge(c.send);
+  await q.emit({ ...sagyoMessage, reqId: ID });
+  assert.equal(q.posted[0][0].already, true);
+  assert.equal(q.posted[0][0].opened, 0);
+  assert.equal(c.tabs.length, 4);
+});
+
+test("途中でタブが別の用途に変化、または保存した番号を喪失したら補完しない", async () => {
+  for (const lost of [true, false]) {
+    const b = sagyoBackground(), create = b.chrome.tabs.create;
+    b.chrome.tabs.create = async args => {
+      if (b.tabs.length === 2) throw Error("injected");
+      return create(args);
+    };
+    assert.equal((await sagyoOpen(b)).ok, false);
+    b.chrome.tabs.create = create;
+    if (lost) b.loseSession();
+    else b.tabs[0].url = "https://unrelated.invalid/";
+    const before = structuredClone(b.tabs);
+    assert.equal((await sagyoOpen(b)).ok, false);
+    assert.deepEqual(b.tabs, before);
+    assert.equal(b.groups.length, 0);
+  }
 });
