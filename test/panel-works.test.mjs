@@ -420,3 +420,80 @@ test("通常タブは本人の最上位フレーム、送り手の窓、同一�
   assert.equal(b.tabs.length, 4);
   assert.ok(b.tabs.every(t => t.windowId === 7));
 });
+
+test("共通経路で作業くんの4タブを1組にし、再送・別窓同時実行・再表示で二重にしない", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send), q = sagyoBridge(b.send);
+  await Promise.all([p.emit(), p.emit(), q.emit({ ...sagyoMessage, reqId: ID })]);
+  await p.emit();
+  assert.equal(p.sent.length, 1);
+  assert.equal(q.posted[0][0].type, "open-work-ng");
+  assert.deepEqual(p.posted, [[{ src: "shia2n-panel", type: "open-work-ok", reqId: ID2, opened: 4, already: false }, sagyoOrigin]]);
+  assert.equal(b.groups.length, 1);
+  assert.equal(b.groups[0].title, "● 試験作業");
+  assert.ok(b.tabs.every(t => t.groupId === b.groups[0].id));
+  assert.deepEqual(plain((await b.send({ type: "wk-open-ids" })).ids), [ID]);
+  await p.emit({ ...sagyoMessage, reqId: ID });
+  assert.equal(p.posted[1][0].already, true);
+  assert.equal(p.posted[1][0].reqId, ID);
+  assert.equal(p.posted[1][0].opened, 0);
+  assert.equal(b.tabs.length, 4);
+});
+
+test("失敗と不正応答には即座に短い理由を返し、枠交替時は返さない", async () => {
+  const b = sagyoBackground();
+  b.chrome.tabs.group = async () => { throw Error("private URL"); };
+  for (const send of [b.send, () => null, () => ({ ok: false }), () => ({ ok: true, opened: 3, already: false }),
+    () => ({ok:true,opened:4,already:true}), () => { throw Error("private URL"); }]) {
+    const p = sagyoBridge(send);
+    await p.emit();
+    const [[r, origin]] = p.posted;
+    assert.equal(origin, sagyoOrigin);
+    assert.equal(r.type, "open-work-ng");
+    assert.equal(r.reqId, ID2);
+    assert.ok(r.reason.length && !r.reason.includes("private"));
+  }
+  const q = sagyoBridge(() => { q.frame.contentWindow = {}; return {ok:false}; });
+  await q.emit();
+  assert.equal(q.posted.length, 0);
+});
+
+const show = (b, tabs = sagyoMessage.tabs) => b.send({ ...sagyoMessage, tabs,
+  source: "sagyo-panel", type: "wk-open", windowId: 1 });
+
+for (const [name, change] of [
+  ["ページ遷移", b => { b.tabs[0].url = "https://example.invalid/next"; }],
+  ["1タブ閉じた後", b => b.chrome.tabs.remove([b.tabs[0].id])],
+  ["登録タブを減らした後", () => sagyoMessage.tabs.slice(1)],
+  ["登録タブを増やした後", () => [...sagyoMessage.tabs, {url:"https://example.invalid/extra"}]],
+]) test(name+"も残存グループに移り追加0", async () => {
+  const b = sagyoBackground();
+  assert.equal((await show(b)).opened, 4);
+  const tabs = await change(b);
+  const before = b.tabs.map(t=>t.url);
+  b.tabs.forEach(t=>t.active=false);
+  b.groups[0].collapsed = true;
+  assert.deepEqual(plain(await show(b,tabs)), {ok:true,already:true,opened:0});
+  assert.deepEqual(b.tabs.map(t=>t.url), before);
+  assert.equal(b.tabs[0].active, true);
+  assert.equal(b.groups[0].collapsed, false);
+});
+
+test("再起動・拡張更新後は復元組へ、組がなければ新規。旧控えは読まない", async () => {
+  for (const restored of [true,false]) {
+    const b = sagyoBackground();
+    const get = b.chrome.storage.local.get;
+    b.chrome.storage.local.get = keys => {
+      assert.doesNotMatch(JSON.stringify(keys), /sagyo:open:/);
+      return get(keys);
+    };
+    if (restored) {
+      b.groups.push({id:81,title:"● 試験作業",windowId:1});
+      b.tabs.push({id:80,index:0,windowId:1,groupId:81,url:"https://example.invalid/moved"});
+    }
+    const result = await show(b);
+    assert.equal(result.already, restored);
+    assert.equal(b.tabs.length, restored ? 1 : 4);
+    assert.equal(b.groups.length, 1);
+    assert.equal(b.tabs[0].active, true);
+  }
+});

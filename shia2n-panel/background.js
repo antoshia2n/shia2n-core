@@ -67,8 +67,6 @@ async function openWork(work, tabs, windowId) {
   return { ok: true, opened, already: opened === 0 };
 }
 
-importScripts("sagyo-open.js");
-
 /** 窓ごとの今のまとまりと、まとまりに入っていないタブ（http・https だけ）。結んだ作業があれば添える */
 async function listTabs(windowId) {
   const s = await load();
@@ -176,9 +174,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (!p) { reply({ ok: false, error: "作業かタブの形が違います" }); return false; }
     if (m.source === "sagyo-panel") {
       const id = p.work.id.toLowerCase();
-      if (openingSagyo.has(id)) { reply({ ok: false }); return false; }
+      if (openingSagyo.has(id)) { reply({ ok: false, reason: "同じ作業を開いています" }); return false; }
       openingSagyo.add(id);
-      return run(openSagyo(p.work, p.tabs, m.windowId, p.reqId).finally(() => openingSagyo.delete(id)));
+      return run(openWork(p.work, p.tabs, m.windowId).catch(() => ({ ok: false, reason: "タブグループを開けません" })).finally(() => openingSagyo.delete(id)));
     }
     return run(openWork(p.work, p.tabs, m.windowId));
   }
