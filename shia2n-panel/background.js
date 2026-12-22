@@ -67,6 +67,8 @@ async function openWork(work, tabs, windowId) {
   return { ok: true, opened, already: opened === 0 };
 }
 
+importScripts("sagyo-open.js");
+
 /** 窓ごとの今のまとまりと、まとまりに入っていないタブ（http・https だけ）。結んだ作業があれば添える */
 async function listTabs(windowId) {
   const s = await load();
@@ -155,13 +157,20 @@ const pingOpen = () => chrome.runtime.sendMessage({ type: "wk-open-changed" }).c
 chrome.tabGroups.onRemoved.addListener(pingOpen);
 chrome.tabGroups.onCreated.addListener(pingOpen);
 
-// パネル（bridge-haaku.js）からの頼み
+// 同じ作業を別の窓から同時に開かない。
+const openingSagyo = new Set();
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !m) return false;
   const run = (p) => { p.then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) })); return true; };
   if (m.type === "wk-open") {
     const p = W.parseOpenWork({ src: "haaku-panel", type: "open-work", reqId: m.reqId, work: m.work, tabs: m.tabs });
     if (!p) { reply({ ok: false, error: "作業かタブの形が違います" }); return false; }
+    if (m.source === "sagyo-panel") {
+      const id = p.work.id.toLowerCase();
+      if (openingSagyo.has(id)) { reply({ ok: false }); return false; }
+      openingSagyo.add(id);
+      return run(openSagyo(p.work, p.tabs, m.windowId).finally(() => openingSagyo.delete(id)));
+    }
     return run(openWork(p.work, p.tabs, m.windowId));
   }
   if (m.type === "wk-list") return run(listTabs(m.windowId));
