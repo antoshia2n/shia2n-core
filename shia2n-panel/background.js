@@ -169,7 +169,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       const id = p.work.id.toLowerCase();
       if (openingSagyo.has(id)) { reply({ ok: false }); return false; }
       openingSagyo.add(id);
-      return run(openSagyo(p.work, p.tabs, m.windowId).finally(() => openingSagyo.delete(id)));
+      return run(openSagyo(p.work, p.tabs, m.windowId, p.reqId).finally(() => openingSagyo.delete(id)));
     }
     return run(openWork(p.work, p.tabs, m.windowId));
   }

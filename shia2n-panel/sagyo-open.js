@@ -1,11 +1,16 @@
-// Chrome の番号は再起動で変わる。永続側には作業IDごとの印と件数だけを残す。
+// Chrome の番号は再起動で変わる。作業IDごとに印・件数・完了した元操作IDを残す。
 // URL・作業名・認証情報は保存せず、再表示時は依頼と現在のタブを直接突き合わせる。
-async function openSagyo(work, tabs, windowId) {
+async function openSagyo(work, tabs, windowId, reqId) {
   const key = "sagyo:open:" + work.id.toLowerCase();
   const local = chrome.storage.local, session = chrome.storage.session;
   let entry = (await local.get([key]))[key];
   let plan = (await session.get(key))[key];
   const deny = () => { throw Error("作業タブの対応が不明です"); };
+  const valid = id => typeof id === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+  if (!valid(reqId)) deny();
+  const receipt = () => valid(entry.completedOperation)
+    ? { operationId: entry.completedOperation, workId: work.id, count: entry.count, complete: true }
+    : null;
   const matches = (tab, i) => tab && new URL(tab.pendingUrl || tab.url).href === new URL(tabs[i].url).href;
   const groups = await chrome.tabGroups.query({});
   const all = await chrome.tabs.query({});
@@ -23,7 +28,7 @@ async function openSagyo(work, tabs, windowId) {
       if (g.collapsed) await chrome.tabGroups.update(g.id, { collapsed: false });
       await chrome.tabs.update(found[0].id, { active: true });
       if (g.windowId !== windowId) await chrome.windows.update(g.windowId, { focused: true });
-      return { ok: true, opened: 0, already: true };
+      return { ok: true, opened: 0, already: true, receipt: receipt() };
     }
     // 再起動後の復元待ち、名前変更、操作結果不明は新規扱いしない。
     if (!plan || plan.pending) deny();
@@ -38,7 +43,7 @@ async function openSagyo(work, tabs, windowId) {
     const w = await chrome.windows.get(windowId);
     if (w.type !== "normal") deny();
     entry = { tag: crypto.randomUUID().replaceAll("-", "").slice(0, 16), count: tabs.length };
-    plan = { tag: entry.tag, ids: [], windowId };
+    plan = { tag: entry.tag, ids: [], windowId, original: reqId };
     await local.set({ [key]: entry });
     await session.set({ [key]: plan });
   }
@@ -83,7 +88,13 @@ async function openSagyo(work, tabs, windowId) {
   await chrome.tabGroups.update(plan.gid, { title: title(), color: W.stateOf(work.state).color, collapsed: false });
   const opened = (await chrome.tabs.query({ groupId: plan.gid })).sort((a,b) => a.index - b.index);
   if (opened.length !== tabs.length || !opened.every((t,i) => t.id === plan.ids[i] && matches(t,i))) deny();
+  // 途中復帰でも最初の要求を維持。旧版の途中状態には証跡を捏造しない。
+  if (valid(plan.original)) {
+    entry.completedOperation = plan.original;
+    await local.set({ [key]: entry });
+  }
   plan.done = true;
   await save();
-  return { ok: true, opened: tabs.length, already: false };
+  const already = plan.original !== reqId;
+  return { ok: true, opened: already ? 0 : tabs.length, already, receipt: receipt() };
 }

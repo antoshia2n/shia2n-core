@@ -30,7 +30,7 @@
       if (!current() || r?.ok !== true ||
           !(r.already === false && r.opened === p.tabs.length || r.already === true && r.opened === 0)) return;
       source.postMessage({ src: "shia2n-panel", type: "open-work-ok", reqId: p.reqId,
-        opened: r.opened, already: r.already }, origin);
+        opened: r.opened, already: r.already, receipt: r.receipt ?? null }, origin);
     } catch { /* Chrome API 失敗・枠の切替時は再送しない。 */ }
   });
 })();

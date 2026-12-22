@@ -257,13 +257,16 @@ test("作業くんの4タブを1組にし、再送・別窓同時実行・再表
   await p.emit();
   assert.equal(p.sent.length, 1);
   assert.equal(q.posted.length, 0);
-  assert.deepEqual(p.posted, [[{ src: "shia2n-panel", type: "open-work-ok", reqId: ID2, opened: 4, already: false }, sagyoOrigin]]);
+  assert.deepEqual(p.posted, [[{ src: "shia2n-panel", type: "open-work-ok", reqId: ID2, opened: 4, already: false,
+    receipt: { operationId: ID2, workId: ID, complete: true, count: 4 } }, sagyoOrigin]]);
   assert.equal(b.groups.length, 2);
   assert.match(b.groups[1].title, /^● 試験作業 〔sg:[a-f0-9]{16}〕$/);
   assert.ok(b.tabs.every(t => t.groupId === b.groups[1].id));
   assert.deepEqual(plain((await b.send({ type: "wk-open-ids" })).ids), []);
   await p.emit({ ...sagyoMessage, reqId: ID });
   assert.equal(p.posted[1][0].already, true);
+  assert.equal(p.posted[1][0].reqId, ID);
+  assert.equal(p.posted[1][0].receipt.operationId, ID2);
   assert.equal(p.posted[1][0].opened, 0);
   assert.equal(b.tabs.length, 4);
 });
