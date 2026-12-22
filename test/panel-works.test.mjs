@@ -161,7 +161,7 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.26.0");
+  assert.equal(m.version, "1.27.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.equal(m.content_scripts, undefined);
@@ -260,7 +260,7 @@ test("作業くんの4タブを1組にし、再送・別窓同時実行・再表
   assert.deepEqual(p.posted, [[{ src: "shia2n-panel", type: "open-work-ok", reqId: ID2, opened: 4, already: false,
     receipt: { operationId: ID2, workId: ID, complete: true, count: 4 } }, sagyoOrigin]]);
   assert.equal(b.groups.length, 2);
-  assert.match(b.groups[1].title, /^● 試験作業 〔sg:[a-f0-9]{16}〕$/);
+  assert.equal(b.groups[1].title, "● 試験作業");
   assert.ok(b.tabs.every(t => t.groupId === b.groups[1].id));
   assert.deepEqual(plain((await b.send({ type: "wk-open-ids" })).ids), []);
   await p.emit({ ...sagyoMessage, reqId: ID });
@@ -292,16 +292,13 @@ test("作業くんの途中失敗・不正応答・枠交替では成功を通�
 const sagyoOpen = (b, id = ID) => b.send({ ...sagyoMessage, source: "sagyo-panel", type: "wk-open",
   work: { ...sagyoMessage.work, id }, windowId: 1 });
 
-test("セッション消失・番号再利用・同名別作業：印とタブの一致した組だけを表示", async () => {
+test("同名・同じURLの別作業でも元のタブだけを表示", async () => {
   const b = sagyoBackground();
   await sagyoOpen(b);
   await sagyoOpen(b, ID2);
-  assert.equal(b.groups.length, 2);
-  assert.notEqual(b.groups[0].title, b.groups[1].title);
+  assert.deepEqual(b.groups.map(g => g.title), ["● 試験作業", "● 試験作業"]);
   assert.doesNotMatch(JSON.stringify(b.store), /https:|試験作業|ページ/);
-  b.loseSession();
-  for (const g of b.groups) g.id = 3 - g.id;
-  for (const t of b.tabs) { t.id += 100; t.groupId = 3 - t.groupId; t.active = false; }
+  for (const t of b.tabs) t.active = false;
   const other = structuredClone(b.tabs.slice(4));
   assert.equal((await sagyoOpen(b)).already, true);
   assert.equal(b.tabs[0].active, true);
@@ -309,18 +306,32 @@ test("セッション消失・番号再利用・同名別作業：印とタブ�
   assert.equal(b.tabs.length, 8);
 });
 
-test("識別不能・印重複・別URL・番号だけ一致・復元待ちは操作しない", async () => {
+test("旧印を照合して外し、元の完了証跡は維持", async () => {
+  const b = sagyoBackground(), first = await sagyoOpen(b);
+  b.groups[0].title += " 〔sg:" + Object.values(b.store)[0].tag + "〕";
+  const again = await sagyoOpen(b);
+  assert.equal(again.already, true);
+  assert.deepEqual(plain(again.receipt), plain(first.receipt));
+  assert.equal(b.groups[0].title, "● 試験作業");
+  assert.equal(b.tabs.length, 4);
+});
+
+test("セッション消失・旧印の不一致や複製・番号再利用・別URL・復元待ちで操作しない", async () => {
   for (const change of [
-    b => { b.groups[0].title = "● 試験作業"; },
-    b => { b.groups.push({ ...b.groups[0], id: 99 }); },
+    b => b.loseSession(),
+    b => { b.groups[0].title += " 〔sg:invalid〕"; },
+    b => { b.groups[0].title += " 〔sg:" + Object.values(b.store)[0].tag + "〕";
+           b.groups.push({ ...b.groups[0], id: 99 }); },
     b => { b.tabs[0].url = "https://other.invalid/"; },
-    b => { b.groups[0].title = "他人"; b.tabs[0].url = "https://other.invalid/"; },
-    b => { b.groups.length = 0; b.tabs.length = 0; },
+    b => { for (const t of b.tabs) t.id += 100; },
+    b => { b.loseSession(); b.groups[0].id = 2; for (const t of b.tabs) t.groupId = 2; },
+    b => { b.loseSession(); b.groups.length = 0; b.tabs.length = 0; },
   ]) {
     const b = sagyoBackground();
     await sagyoOpen(b);
-    b.loseSession();
     change(b);
+    for (const t of b.tabs) t.active = false;
+    for (const g of b.groups) g.collapsed = true;
     const before = structuredClone([b.groups, b.tabs]);
     assert.equal((await sagyoOpen(b)).ok, false);
     assert.deepEqual([b.groups, b.tabs], before);
@@ -361,7 +372,6 @@ test("タブ作成結果不明は保留し、完了応答喪失は再表示だ�
   const p = sagyoBridge(async m => { await c.send(m); throw Error("lost"); });
   await p.emit();
   assert.equal(p.posted.length, 0);
-  c.loseSession();
   const q = sagyoBridge(c.send);
   await q.emit({ ...sagyoMessage, reqId: ID });
   assert.equal(q.posted[0][0].already, true);
