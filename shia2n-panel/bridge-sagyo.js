@@ -5,6 +5,26 @@
   const seen = new Set();
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+  // 1.31.0：タブグループが開いている作業の id。パネルの中の作業くんにだけ伝える（住所や名前は渡さない）
+  const openIds = async () => {
+    const r = await chrome.runtime.sendMessage({ type: "wk-open-ids" });
+    return r?.ok === true && Array.isArray(r.ids) ? r.ids.filter((x) => typeof x === "string" && uuid.test(x)) : null;
+  };
+  let telling = 0;
+  if (!page) chrome.runtime.onMessage?.addListener((m) => {
+    if (m?.type !== "wk-open-changed") return;
+    const turn = ++telling;
+    // グループの出来事は続けて届くので、落ち着いてから最後の 1 回だけ伝える
+    setTimeout(async () => {
+      const to = window.S2P?.frameOf("sagyo")?.contentWindow;
+      if (turn !== telling || !to) return;
+      try {
+        const ids = await openIds();
+        if (ids && turn === telling && window.S2P?.frameOf("sagyo")?.contentWindow === to) to.postMessage({ src: "shia2n-panel", type: "open-ids", ids }, origin);
+      } catch { /* 次の変化で伝える */ }
+    }, 300);
+  });
+
   addEventListener("message", async ({ origin: from, source, data: m }) => {
     const current = () => page ? source === window && window.top === window && window.location.origin === origin : source && window.S2P?.frameOf("sagyo")?.contentWindow === source &&
       window.S2P.isShown("sagyo");
@@ -24,6 +44,14 @@
         const result = await chrome.runtime.sendMessage(message);
         respond(result?.ok === true ? "open-link-ok" : "open-link-ng");
       } catch { respond("open-link-ng"); }
+      return;
+    }
+    if (m.type === "open-ids") {
+      if (page) return;
+      seen.add(m.reqId.toLowerCase());
+      let ids = null;
+      try { ids = await openIds(); } catch { /* 下で失敗を返す */ }
+      if (current()) source.postMessage({ src: "shia2n-panel", type: ids ? "open-ids-ok" : "open-ids-ng", reqId: m.reqId, ...(ids ? { ids } : {}) }, origin);
       return;
     }
     // 1.30.0：作業くんの「今のタブから作業を作る」。サイドパネルの中だけ（通常タブのページには渡さない）

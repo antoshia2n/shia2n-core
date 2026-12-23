@@ -162,7 +162,7 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.30.0");
+  assert.equal(m.version, "1.31.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.deepEqual(m.content_scripts, [{ matches: ["https://sagyo.shia2n.jp/*"], js: ["works-core.js", "bridge-sagyo.js"], all_frames: false }]);
@@ -212,19 +212,19 @@ const sagyoMessage = {
   tabs: [1,2,3,4].map(n => ({ title: "ページ" + n, url: "https://example.invalid/" + n, kind: "work" })),
 };
 function sagyoBridge(send, page = false) {
-  const posted = [], sent = [];
+  const posted = [], sent = [], heard = [], waits = [];
   const source = { postMessage: (m, o) => posted.push([plain(m), o]) };
   const frame = { contentWindow: source };
   let onMessage;
   const api = { frameOf: k => k === "sagyo" ? frame : null, isShown: k => k === "sagyo" };
   const chrome = { windows: { getCurrent: async () => ({ id: 1 }) },
-    runtime: { sendMessage: m => { sent.push(m); return send(m); } } };
+    runtime: { sendMessage: m => { sent.push(m); return send(m); }, onMessage: { addListener: f => { heard.push(f); } } } };
   vm.runInNewContext(readFileSync(new URL("../shia2n-panel/bridge-sagyo.js", import.meta.url), "utf8"), {
-    window: page ? Object.assign(source, { top: source, location: { origin: sagyoOrigin }, S2PWorks: W }) : { S2PWorks: W, S2P: api }, chrome, URL,
+    window: page ? Object.assign(source, { top: source, location: { origin: sagyoOrigin }, S2PWorks: W }) : { S2PWorks: W, S2P: api }, chrome, URL, setTimeout: f => { waits.push(f); return waits.length; },
     addEventListener: (type, fn) => { if (type === "message") onMessage = fn; },
   });
   const emit = (data = sagyoMessage, extra = {}) => onMessage({ origin: sagyoOrigin, source, data, ...extra });
-  return { emit, source, sent, posted, frame, api, chrome };
+  return { emit, source, sent, posted, frame, api, chrome, heard, waits };
 }
 function sagyoBackground() {
   const b = bootBackground();
@@ -790,5 +790,32 @@ test("今のタブ：番号や作業の形が違う依頼は動かさず、失�
   for (const send of [() => ({ ok: false }), () => undefined, () => { throw Error("lost"); }]) {
     const q = sagyoBridge(send); await q.emit(pick);
     assert.deepEqual(q.posted.map(x => x[0].type), ["list-tabs-ng"]);
+  }
+});
+
+/* ── 1.31.0：開いている作業を伝える ── */
+test("開いている作業：聞かれたら番号だけを返し、グループを閉じると続けて届いても1回だけ伝える", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send);
+  await sagyoOpen(b);
+  await p.emit({ src: "sagyo-panel", type: "open-ids", reqId: ID2 });
+  assert.deepEqual(p.posted, [[{ src: "shia2n-panel", type: "open-ids-ok", reqId: ID2, ids: [ID] }, sagyoOrigin]]);
+  b.closeGroup(b.groups[0].id);
+  for (let i = 0; i < 3; i++) p.heard[0]({ type: "wk-open-changed" });
+  p.heard[0]({ type: "other" });
+  assert.equal(p.waits.length, 3);
+  for (const f of p.waits) await f();
+  assert.deepEqual(p.posted.slice(1), [[{ src: "shia2n-panel", type: "open-ids", ids: [] }, sagyoOrigin]]);
+});
+
+test("開いている作業：通常タブのページ・別の住所・枠が無いときは伝えず、失敗は失敗と返す", async () => {
+  const ask = { src: "sagyo-panel", type: "open-ids", reqId: ID2 };
+  const page = sagyoBridge(() => ({ ok: true, ids: [ID] }), true); await page.emit(ask);
+  assert.equal(page.heard.length, 0); assert.equal(page.posted.length, 0); assert.equal(page.sent.length, 0);
+  const p = sagyoBridge(() => ({ ok: true, ids: [ID, "x", 3] })); await p.emit(ask, { origin: sagyoOrigin + ".invalid" });
+  assert.equal(p.posted.length, 0);
+  await p.emit(ask); assert.deepEqual(p.posted[0][0].ids, [ID]);
+  p.api.frameOf = () => null; p.heard[0]({ type: "wk-open-changed" }); await p.waits[0](); assert.equal(p.posted.length, 1);
+  for (const bad of [() => undefined, () => ({ ok: false }), () => { throw Error("lost"); }]) {
+    const q = sagyoBridge(bad); await q.emit(ask); assert.deepEqual(q.posted.map(x => x[0].type), ["open-ids-ng"]);
   }
 });
