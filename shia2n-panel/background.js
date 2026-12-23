@@ -294,6 +294,17 @@ const pingOpen = () => chrome.runtime.sendMessage({ type: "wk-open-changed" }).c
 chrome.tabGroups.onRemoved.addListener(pingOpen);
 chrome.tabGroups.onCreated.addListener(pingOpen);
 
+/* 1.33.0（2026-12-23・Naoki 20:21 OK）：Control＋S で、どのページからでも作業くんを開いて検索の欄へ
+ *   open() はキーを押した直後でないと断られるので、待つ処理より先に呼ぶ。
+ *   開いたばかりのパネルは知らせを受け取れないので、印（窓の番号と時刻だけ）も残す。読んだ側が消す */
+chrome.commands?.onCommand.addListener((name, tab) => {
+  if (name !== "open-sagyo" || !Number.isInteger(tab?.windowId) || tab.windowId < 0) return;
+  const windowId = tab.windowId;
+  chrome.sidePanel.open({ windowId }).catch(console.error);
+  chrome.storage.session.set({ ["sagyo:find:" + windowId]: Date.now() }).catch(console.error);
+  chrome.runtime.sendMessage({ type: "sagyo-find", windowId }).catch(() => {});
+});
+
 // 同じ作業を別の窓から同時に開かない。
 const openingSagyo = new Set();
 chrome.runtime.onMessage.addListener((m, sender, reply) => {

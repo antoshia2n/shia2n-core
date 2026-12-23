@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "シアニンパネル",
   "description": "シアニンのアプリを 1 つのサイドパネルで切り替えて使う。細い画面が無いアプリもパネルの中で開ける（新しいタブでも開ける）",
-  "version": "1.32.0",
+  "version": "1.33.0",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",
@@ -16,6 +16,15 @@
       "16": "icons/16.png",
       "32": "icons/32.png",
       "48": "icons/48.png"
+    }
+  },
+  "commands": {
+    "open-sagyo": {
+      "suggested_key": {
+        "default": "Alt+S",
+        "mac": "MacCtrl+S"
+      },
+      "description": "作業くんを開いて探す"
     }
   },
   "background": {
