@@ -191,3 +191,28 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "wk-open-ids") return run(openIds().then((ids) => ({ ok: true, ids })));
   return false;
 });
+
+/* 1.29.0（2026-12-23・Naoki 依頼）：「朝の雑務」ページの議事録を、相手の名前の頭 2 文字のタブグループで開く
+ *   ・対象は Google ドキュメントの住所の終わりに #tg=名前 が付いているタブだけ。ほかのタブには触らない
+ *   ・同じウィンドウに同じ名前のグループがあればそこへ入れ、無ければ作る。タブを閉じる・畳むことはしない */
+function groupNameOf(url) {
+  try {
+    const u = new URL(url);
+    if (u.origin !== "https://docs.google.com" || !u.pathname.startsWith("/document/d/")) return "";
+    const m = /^#tg=([^&]+)$/.exec(u.hash);
+    return m ? [...decodeURIComponent(m[1]).replace(/\s/g, "")].slice(0, 2).join("") : "";
+  } catch { return ""; }
+}
+async function groupByName(tabId, name) {
+  const tab = await chrome.tabs.get(tabId);
+  const g = (await chrome.tabGroups.query({ windowId: tab.windowId })).find((x) => x.title === name);
+  if (g) { if (tab.groupId !== g.id) await chrome.tabs.group({ tabIds: [tabId], groupId: g.id }); return; }
+  const gid = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
+  await chrome.tabGroups.update(gid, { title: name });
+}
+// 続けて開いても同じ名前のグループが 2 つできないよう、1 件ずつ順に行う
+let grouping = Promise.resolve();
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  const name = info.url && groupNameOf(info.url);
+  if (name) grouping = grouping.then(() => groupByName(tabId, name)).catch(console.error);
+});
