@@ -162,10 +162,22 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.28.0");
+  assert.equal(m.version, "1.29.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.deepEqual(m.content_scripts, [{ matches: ["https://sagyo.shia2n.jp/*"], js: ["works-core.js", "bridge-sagyo.js"], all_frames: false }]);
+});
+
+test("議事録のタブグループ（1.29.0）：#tg= の付いた Google ドキュメントだけを、頭 2 文字の名前で 1 つにまとめる", async () => {
+  const b = bootBackground();
+  b.chrome.tabs.get = async (id) => ({ ...b.tabs.find((t) => t.id === id) });
+  const open = async (url) => { const t = await b.chrome.tabs.create({ windowId: 1, url }); b.listeners.tu.forEach((f) => f(t.id, { url })); await b.settle(); return t; };
+  const D = "https://docs.google.com/document/d/";
+  const a = await open(D + "A/edit#tg=" + encodeURIComponent("はるさん"));
+  const c = await open(D + "C/edit#tg=" + encodeURIComponent("はる"));
+  assert.deepEqual(b.groups.map((g) => g.title), ["はる"]);
+  assert.equal(a.groupId, c.groupId);
+  for (const u of [D + "D/edit", "https://example.com/document/d/E#tg=x", D + "F/edit#tg=%E3", "https://docs.google.com/spreadsheets/d/G#tg=x"]) assert.equal((await open(u)).groupId, -1);
 });
 
 test("TaskMaster の受け口（1.26.0・便C）：TaskMaster の枠からの open-work だけを開く", async () => {
