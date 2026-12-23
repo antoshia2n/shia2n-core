@@ -206,8 +206,28 @@ async function groupTabs(tabIds, work, windowId) {
 async function pickTabs(windowId) {
   const w = await chrome.windows.get(windowId);
   if (w.type !== "normal") return { ok: false };
-  const [gs, ts] = await Promise.all([chrome.tabGroups.query({ windowId }), chrome.tabs.query({ windowId })]);
-  return { ok: true, tabs: W.pickable(gs, ts) };
+  const [gs, ts, s] = await Promise.all([chrome.tabGroups.query({ windowId }), chrome.tabs.query({ windowId }), load()]);
+  return { ok: true, tabs: W.pickable(gs, ts, s.groups) };
+}
+/** 1.32.0（2026-12-23・Naoki 19:24）：作業くんの「今のタブ」。押したタブを前に出す */
+async function showPicked(id, windowId) {
+  const t = await chrome.tabs.get(id);
+  if (t.windowId !== windowId || !W.sagyoLink(t.url || t.pendingUrl)) return { ok: false };
+  await chrome.tabs.update(id, { active: true });
+  return { ok: true };
+}
+/** 選んだタブを閉じる。1 つでも、別の窓・固定・閉じた・住所が変わったタブがあれば、どれも閉じない */
+async function closePicked(list, windowId) {
+  const all = await chrome.tabs.query({ windowId });
+  const same = ({ id, url }) => {
+    const t = all.find((x) => x.id === id), now = t && (t.pendingUrl || t.url);
+    return t && !t.pinned && W.sagyoLink(now) && new URL(now).href === url;
+  };
+  if (!list.every(same)) return { ok: true, closed: 0 };
+  // 全部閉じるとウィンドウごと消えるので、空のタブを 1 つ残す
+  if (all.length === list.length) await chrome.tabs.create({ windowId });
+  await chrome.tabs.remove(list.map((t) => t.id));
+  return { ok: true, closed: list.length };
 }
 async function linkPicked(ids, work, windowId) {
   const all = await chrome.tabs.query({ windowId });
@@ -321,9 +341,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     }
     return run(openWork(p.work, p.tabs, m.windowId));
   }
-  if (m.type === "sagyo-list-tabs" || m.type === "sagyo-link-tabs") {
+  if (["sagyo-list-tabs", "sagyo-link-tabs", "sagyo-show-tab", "sagyo-close-tabs"].includes(m.type)) {
     if (m.source !== "sagyo-panel" || !Number.isInteger(m.windowId) || m.windowId < 0) return false;
     if (m.type === "sagyo-list-tabs") return run(pickTabs(m.windowId));
+    if (m.type === "sagyo-show-tab") return Number.isInteger(m.tabId) ? run(showPicked(m.tabId, m.windowId)) : false;
+    if (m.type === "sagyo-close-tabs") { const list = W.closing(m.tabs); return list ? run(closePicked(list, m.windowId)) : false; }
     const work = W.parseWork(m.work), ids = W.tabIds(m.tabIds);
     if (!work || !ids) return false;
     return run(linkPicked(ids, work, m.windowId));

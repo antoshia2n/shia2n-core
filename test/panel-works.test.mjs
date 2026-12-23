@@ -162,7 +162,7 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.31.0");
+  assert.equal(m.version, "1.32.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.deepEqual(m.content_scripts, [{ matches: ["https://sagyo.shia2n.jp/*"], js: ["works-core.js", "bridge-sagyo.js"], all_frames: false }]);
@@ -818,4 +818,52 @@ test("開いている作業：通常タブのページ・別の住所・枠が�
   for (const bad of [() => undefined, () => ({ ok: false }), () => { throw Error("lost"); }]) {
     const q = sagyoBridge(bad); await q.emit(ask); assert.deepEqual(q.posted.map(x => x[0].type), ["open-ids-ng"]);
   }
+});
+
+/* ── 1.32.0：今のタブを前に出す・閉じる ── */
+const closeMsg = (tabs, more = {}) => ({ src: "sagyo-panel", type: "close-tabs", reqId: ID2, tabs, ...more });
+const openTabs = async (b, n, windowId = 1) => { const out = []; for (let i = 0; i < n; i++) { const url = "https://k.example/" + windowId + "/" + i; out.push({ id: (await b.chrome.tabs.create({ windowId, url })).id, url }); } return out; };
+
+test("今のタブ：結んだ作業の番号を添え、形の違う番号は渡さない", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send), t = await openTabs(b, 3);
+  const g1 = await b.chrome.tabs.group({ tabIds: [t[0].id], createProperties: { windowId: 1 } }), g2 = await b.chrome.tabs.group({ tabIds: [t[1].id], createProperties: { windowId: 1 } });
+  b.store["wk:groups"] = { [g1]: ID, [g2]: "x" };
+  await p.emit(pick);
+  assert.deepEqual(plain(p.posted[0][0].tabs.map(x => x.workId)), [ID, null, null]);
+});
+
+test("今のタブ：選んだものだけを閉じ、全部のときは空のタブを1つ残す", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send), t = await openTabs(b, 3);
+  b.chrome.tabs.remove = async ids => { for (const id of ids) b.tabs.splice(b.tabs.findIndex(x => x.id === id), 1); };
+  await p.emit(closeMsg(t.slice(0, 2)));
+  assert.deepEqual(p.posted[0][0], { src: "shia2n-panel", type: "close-tabs-ok", reqId: ID2, closed: 2 });
+  assert.deepEqual(b.tabs.map(x => x.id), [t[2].id]);
+  await p.emit(closeMsg([t[2]], { reqId: ID }));
+  assert.equal(b.tabs.length, 1); assert.notEqual(b.tabs[0].id, t[2].id);
+});
+
+test("今のタブ：1つでも住所が変わった・閉じた・固定・別の窓なら、どれも閉じない", async () => {
+  for (const [name, before] of [["住所", x => { x.b.tabs[1].url = "https://k.example/new"; }], ["移動中", x => { x.b.tabs[1].pendingUrl = "https://k.example/new"; }],
+    ["閉じた", x => { x.t[1].id = 9999; }], ["固定", x => { x.b.tabs[1].pinned = true; }], ["別の窓", x => { x.b.tabs[1].windowId = 2; }]]) {
+    const b = sagyoBackground(), t = await openTabs(b, 3), p = sagyoBridge(b.send); before({ b, t });
+    b.chrome.tabs.remove = async () => assert.fail(name);
+    await p.emit(closeMsg(t));
+    assert.equal(p.posted[0][0].closed, 0, name); assert.equal(b.tabs.length, 3, name);
+  }
+});
+
+test("今のタブ：通常タブのページ・別の住所・形の違う依頼では、前に出さず閉じない", async () => {
+  const b = sagyoBackground(), t = await openTabs(b, 2), show = { src: "sagyo-panel", type: "show-tab", reqId: ID2, tabId: t[0].id };
+  const page = sagyoBridge(b.send, true), p = sagyoBridge(b.send);
+  for (const m of [show, closeMsg(t)]) { await page.emit(m); await p.emit(m, { origin: sagyoOrigin + ".invalid" }); }
+  for (const bad of [[], "x", [t[0], t[0]], [{ id: t[0].id }], [{ id: t[0].id, url: "javascript:1" }], [null]]) await p.emit(closeMsg(bad));
+  await p.emit({ ...show, tabId: "1" });
+  for (const x of [page, p]) { assert.equal(x.sent.length, 0); assert.equal(x.posted.length, 0); }
+  const tab = { id: "me", frameId: 0, url: sagyoOrigin + "/", tab: { windowId: 1 } };
+  for (const type of ["sagyo-show-tab", "sagyo-close-tabs"]) for (const source of ["sagyo-page", "sagyo-panel"])
+    assert.equal(await b.send({ type, source, windowId: 1, tabId: t[0].id, tabs: t }, tab), undefined);
+  assert.equal(b.tabs.length, 2);
+  await p.emit(show); assert.equal(p.posted[0][0].type, "show-tab-ok");
+  await b.chrome.tabs.create({ windowId: 2, url: "https://o.example/" });
+  await p.emit({ ...show, reqId: ID, tabId: b.tabs.at(-1).id }); assert.equal(p.posted[1][0].type, "show-tab-ng");
 });

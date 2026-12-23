@@ -97,11 +97,12 @@
     } catch { return false; }
   }
 
-  /** 今の窓のタブを、作業くんで選ぶ形にする（https だけ・並び順・タブグループの名前つき） */
-  function pickable(groups, tabs) {
+  /** 今の窓のタブを、作業くんで選ぶ形にする（https だけ・並び順・タブグループの名前と、結んだ作業の番号つき） */
+  function pickable(groups, tabs, links) {
+    const work = (gid) => UUID.test((links && links[gid]) || "") ? links[gid] : null;
     const names = new Map(groups.map((g) => [g.id, bareTitle(g.title)]));
     return [...tabs].sort((a, b) => a.index - b.index)
-      .map((t) => ({ id: t.id, url: t.url || t.pendingUrl || "", title: String(t.title || "").slice(0, 300), groupId: names.has(t.groupId) ? t.groupId : null, group: names.get(t.groupId) || "", active: !!t.active }))
+      .map((t) => ({ id: t.id, url: t.url || t.pendingUrl || "", title: String(t.title || "").slice(0, 300), groupId: names.has(t.groupId) ? t.groupId : null, group: names.get(t.groupId) || "", workId: work(t.groupId), active: !!t.active }))
       .filter((t) => sagyoLink(t.url));
   }
   /** タブの番号の並び（1〜50 件・重なりなし）。だめなら null */
@@ -109,6 +110,11 @@
     return Array.isArray(v) && v.length > 0 && v.length <= MAX_TABS && v.every((x) => Number.isInteger(x) && x >= 0) && new Set(v).size === v.length ? v : null;
   }
 
-  root.S2PWorks = { pickable, tabIds, sagyoLink, STATES, groupTitle, bareTitle, cleanTabs, parseOpenWork, parseWork, shapeWindow, snapshot, sig, stateOf, MAX_TABS };
+  /** 閉じるタブの並び（番号と、作業くんが見ていた住所）。だめなら null */
+  function closing(v) {
+    return Array.isArray(v) && tabIds(v.map((t) => t && t.id)) && v.every((t) => sagyoLink(t.url)) ? v.map(({ id, url }) => ({ id, url: new URL(url).href })) : null;
+  }
+
+  root.S2PWorks = { pickable, tabIds, closing, sagyoLink, STATES, groupTitle, bareTitle, cleanTabs, parseOpenWork, parseWork, shapeWindow, snapshot, sig, stateOf, MAX_TABS };
   if (typeof module !== "undefined" && module.exports) module.exports = root.S2PWorks;
 })(typeof globalThis !== "undefined" ? globalThis : this);

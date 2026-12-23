@@ -25,6 +25,21 @@
     }, 300);
   });
 
+  // 1.32.0：タブが増えた・減った・動いた・名前が変わったことだけを、開いている作業くんへ伝える（中身は渡さない）
+  if (!page && chrome.tabs?.onUpdated) {
+    let wait = 0;
+    const changed = () => {
+      clearTimeout(wait);
+      wait = setTimeout(() => {
+        const to = window.S2P?.frameOf("sagyo")?.contentWindow;
+        if (to && window.S2P.isShown("sagyo")) to.postMessage({ src: "shia2n-panel", type: "tabs-changed" }, origin);
+      }, 300);
+    };
+    for (const k of ["onCreated", "onRemoved", "onMoved", "onAttached", "onDetached", "onActivated"]) chrome.tabs[k].addListener(changed);
+    chrome.tabs.onUpdated.addListener((id, info) => { if (info.url || info.title || info.groupId !== undefined) changed(); });
+    chrome.tabGroups.onUpdated.addListener(changed);
+  }
+
   addEventListener("message", async ({ origin: from, source, data: m }) => {
     const current = () => page ? source === window && window.top === window && window.location.origin === origin : source && window.S2P?.frameOf("sagyo")?.contentWindow === source &&
       window.S2P.isShown("sagyo");
@@ -69,6 +84,22 @@
           : { type: "sagyo-list-tabs", source: "sagyo-panel", windowId: id });
         if (r?.ok !== true) return respond(m.type + "-ng");
         respond(m.type + "-ok", work ? { linked: r.linked === true } : { tabs: r.tabs });
+      } catch { respond(m.type + "-ng"); }
+      return;
+    }
+    // 1.32.0：「今のタブ」から、1 つを前に出す・選んだものを閉じる。サイドパネルの中だけ
+    if (m.type === "show-tab" || m.type === "close-tabs") {
+      if (page) return;
+      const close = m.type === "close-tabs", list = close ? window.S2PWorks.closing(m.tabs) : null;
+      if (close ? !list : !Number.isInteger(m.tabId) || m.tabId < 0) return;
+      seen.add(m.reqId.toLowerCase());
+      const respond = (type, more) => { if (current()) source.postMessage({ src: "shia2n-panel", type, reqId: m.reqId, ...more }, origin); };
+      try {
+        const { id } = await chrome.windows.getCurrent();
+        if (!current()) return;
+        const r = await chrome.runtime.sendMessage({ type: "sagyo-" + m.type, source: "sagyo-panel", windowId: id, ...(close ? { tabs: list } : { tabId: m.tabId }) });
+        if (r?.ok !== true) return respond(m.type + "-ng");
+        respond(m.type + "-ok", close ? { closed: r.closed } : {});
       } catch { respond(m.type + "-ng"); }
       return;
     }
