@@ -45,7 +45,8 @@ function fakeChrome() {
   const ev = (name) => ({ addListener: (f) => { (listeners[name] ||= []).push(f); } });
   const chrome = {
     runtime: { id: "me", onInstalled: ev("installed"), onStartup: ev("startup"), onMessage: ev("message"), sendMessage: () => Promise.resolve() },
-    sidePanel: { setPanelBehavior: () => Promise.resolve() },
+    sidePanel: { setPanelBehavior: () => Promise.resolve(), open: async () => {} },
+    commands: { onCommand: ev("command") },
     alarms: { clear: async () => {} },
     action: { setBadgeText: async () => {} },
     storage: {
@@ -162,9 +163,10 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.32.0");
+  assert.equal(m.version, "1.33.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
+  assert.deepEqual(m.commands, { "open-sagyo": { suggested_key: { default: "Alt+S", mac: "MacCtrl+S" }, description: "作業くんを開いて探す" } });
   assert.deepEqual(m.content_scripts, [{ matches: ["https://sagyo.shia2n.jp/*"], js: ["works-core.js", "bridge-sagyo.js"], all_frames: false }]);
 });
 
@@ -866,4 +868,34 @@ test("今のタブ：通常タブのページ・別の住所・形の違う依�
   await p.emit(show); assert.equal(p.posted[0][0].type, "show-tab-ok");
   await b.chrome.tabs.create({ windowId: 2, url: "https://o.example/" });
   await p.emit({ ...show, reqId: ID, tabId: b.tabs.at(-1).id }); assert.equal(p.posted[1][0].type, "show-tab-ng");
+});
+
+/* ── 1.33.0：Control＋S で作業くんを開いて探す ── */
+test("Control＋S：押した窓のパネルを、待つ処理より先に開き、印と知らせを出す", async () => {
+  const b = bootBackground(), log = [];
+  b.chrome.sidePanel.open = async (o) => { log.push(["open", plain(o)]); };
+  b.chrome.storage.session.set = async (o) => { log.push(["set", Object.keys(o)]); };
+  b.chrome.runtime.sendMessage = async (m) => { log.push(["tell", plain(m)]); throw Error("受け取り手なし"); };
+  const press = (...a) => b.listeners.command.forEach((f) => f(...a));
+  press("open-sagyo", { windowId: 7 });
+  assert.deepEqual(log[0], ["open", { windowId: 7 }], "押した直後に呼ぶ");
+  await b.settle();
+  assert.deepEqual(log.slice(1), [["set", ["sagyo:find:7"]], ["tell", { type: "sagyo-find", windowId: 7 }]]);
+  for (const bad of [["ほか", { windowId: 7 }], ["open-sagyo"], ["open-sagyo", { windowId: -1 }]]) press(...bad);
+  assert.equal(log.length, 3);
+});
+
+test("Control＋S：自分の窓の知らせだけで作業くんを出し、受けたと返るまで、動き出した合図のたびに伝える", async () => {
+  const p = sagyoBridge(() => ({ ok: true, ids: [] })), tick = () => new Promise((r) => setImmediate(r));
+  let shown = "haaku", focused = 0; const picked = [], cleared = [];
+  p.frame.focus = () => { focused++; };
+  p.api.isShown = (k) => k === shown; p.api.select = (k) => { picked.push(k); shown = k; };
+  p.chrome.storage = { session: { remove: async (k) => { cleared.push(k); } } };
+  const tell = (m) => p.heard.forEach((f) => f(m)), finds = () => p.posted.filter((x) => x[0].type === "find").length;
+  tell({ type: "sagyo-find", windowId: 2 }); await tick(); assert.deepEqual(picked, []); assert.equal(finds(), 0);
+  tell({ type: "sagyo-find", windowId: 1 }); await tick(); await tick();
+  assert.deepEqual(picked, ["sagyo"]); assert.deepEqual(cleared, ["sagyo:find:1"]); assert.equal(finds(), 1); assert.equal(focused, 1);
+  const ask = (n) => ({ src: "sagyo-panel", type: "open-ids", reqId: ID.slice(0, -1) + n });
+  await p.emit(ask(1)); assert.equal(finds(), 2);
+  await p.emit({ src: "sagyo-panel", type: "find-ok", reqId: ID2 }); await p.emit(ask(2)); assert.equal(finds(), 2);
 });

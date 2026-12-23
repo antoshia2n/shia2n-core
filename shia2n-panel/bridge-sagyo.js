@@ -25,6 +25,29 @@
     }, 300);
   });
 
+  // 1.33.0：Control＋S。作業くんを出し、検索の欄にカーソルを置くよう伝える。
+  // 読み込み中・ログインの確認中は受け取れないので、作業くんが動き出した合図（open-ids）でもう一度伝える。受けたと返ったら終わり
+  let findUntil = 0;
+  const find = () => {
+    const f = window.S2P?.frameOf("sagyo");
+    if (!f || !window.S2P.isShown("sagyo") || Date.now() > findUntil) return;
+    f.focus();
+    f.contentWindow?.postMessage({ src: "shia2n-panel", type: "find" }, origin);
+  };
+  if (!page) {
+    const start = async () => {
+      findUntil = Date.now() + 20000;
+      try { const { id } = await chrome.windows.getCurrent(); await chrome.storage.session.remove("sagyo:find:" + id); } catch { /* 印は 5 秒で効かなくなる */ }
+      find();
+    };
+    window.addEventListener?.("s2p:find", start);
+    window.addEventListener?.("s2p:show", (e) => { if (e.detail !== "sagyo") findUntil = 0; });
+    chrome.runtime.onMessage?.addListener((m) => {
+      if (m?.type !== "sagyo-find") return;
+      chrome.windows.getCurrent().then((w) => { if (w.id === m.windowId && window.S2P) { window.S2P.select("sagyo"); return start(); } }).catch(() => {});
+    });
+  }
+
   // 1.32.0：タブが増えた・減った・動いた・名前が変わったことだけを、開いている作業くんへ伝える（中身は渡さない）
   if (!page && chrome.tabs?.onUpdated) {
     let wait = 0;
@@ -67,8 +90,10 @@
       let ids = null;
       try { ids = await openIds(); } catch { /* 下で失敗を返す */ }
       if (current()) source.postMessage({ src: "shia2n-panel", type: ids ? "open-ids-ok" : "open-ids-ng", reqId: m.reqId, ...(ids ? { ids } : {}) }, origin);
+      if (findUntil) find();
       return;
     }
+    if (m.type === "find-ok") { if (!page) findUntil = 0; return; }
     // 1.30.0：作業くんの「今のタブから作業を作る」。サイドパネルの中だけ（通常タブのページには渡さない）
     if (m.type === "list-tabs" || m.type === "link-tabs") {
       if (page) return;

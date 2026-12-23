@@ -311,12 +311,20 @@
 
   window.S2P = { frameOf: (key) => frames.get(key) || null, isShown: (key) => current === key, select };
 
-  store.get().then((r) => {
+  // 1.33.0：Control＋S で開いたときは、最後に使ったアプリではなく作業くんを出す（中の検索の欄へは bridge-sagyo.js が渡す）
+  const wanted = async () => {
+    try {
+      const { id } = await chrome.windows.getCurrent(), key = "sagyo:find:" + id, at = (await chrome.storage.session.get(key))[key];
+      return Number.isFinite(at) && Date.now() - at < 5000;
+    } catch { return false; }
+  };
+  Promise.all([store.get(), wanted()]).then(([r, find]) => {
     history = Array.isArray(r[ORDER]) ? r[ORDER].filter((k) => ALL.some((a) => a.key === k)) : [];
     if (!history.length && r[LAST]) history = [r[LAST]]; // 1.2.0 までは最後の 1 つだけ覚えていた
     reorder(true);
     const k = r[LAST];
-    select(ALL.some((a) => a.key === k) ? k : (APPS.panel[0] || {}).key);
+    select(find ? "sagyo" : ALL.some((a) => a.key === k) ? k : (APPS.panel[0] || {}).key);
     paintEdges();
+    if (find) window.dispatchEvent(new CustomEvent("s2p:find"));
   });
 })();
