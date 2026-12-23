@@ -89,6 +89,14 @@
     };
   }
 
-  root.S2PWorks = { STATES, groupTitle, bareTitle, cleanTabs, parseOpenWork, parseWork, shapeWindow, snapshot, sig, stateOf, MAX_TABS };
+  function sagyoLink(value) {
+    if (typeof value !== "string" || value.length > 2000 || !/^https:\/\//.test(value) || /[\s\\\x00-\x1f\x7f\u0085]/.test(value)) return false;
+    try {
+      const u = new URL(value);
+      return u.protocol === "https:" && !u.username && !u.password;
+    } catch { return false; }
+  }
+
+  root.S2PWorks = { sagyoLink, STATES, groupTitle, bareTitle, cleanTabs, parseOpenWork, parseWork, shapeWindow, snapshot, sig, stateOf, MAX_TABS };
   if (typeof module !== "undefined" && module.exports) module.exports = root.S2PWorks;
 })(typeof globalThis !== "undefined" ? globalThis : this);

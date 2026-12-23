@@ -36,24 +36,120 @@ async function normalWindow(windowId) {
 }
 
 /** 作業に結んだまとまりを探す（結びが無ければ名前で結び直す） */
-async function findGroup(s, workId) {
+async function findGroup(s, workId, sagyo = false) {
   for (const [gid, wid] of Object.entries(s.groups)) if (wid === workId && (await groupAlive(gid))) return Number(gid);
   const want = s.works[workId] && s.works[workId].title;
   if (!want) return null;
-  for (const g of await chrome.tabGroups.query({})) if (W.bareTitle(g.title) === want) { s.groups[g.id] = workId; return g.id; }
+  for (const g of await chrome.tabGroups.query({})) if ((!sagyo || !s.groups[g.id]) && W.bareTitle(g.title) === want) { s.groups[g.id] = workId; return g.id; }
   return null;
 }
 
-async function openWork(work, tabs, windowId) {
+function site(url) {
+  try {
+    const u = new URL(url);
+    return ["https:", "http:"].includes(u.protocol) ? u.hostname : null;
+  } catch { return null; }
+}
+
+// One unfinished restore per work. A worker restart invalidates the handle.
+const restores = new Map();
+const uncertain = reason => ({ ok: false, reason: "復元未確認：" + reason });
+async function restoreTabs(plan, work, tabs, windowId) {
+  const { gid, ids, anchors } = plan;
+  const key = work.id.toLowerCase();
+  const stop = reason => {
+    restores.delete(key);
+    return uncertain(reason);
+  };
+  const retry = () => {
+    const remaining = tabs.length - plan.joined.size;
+    return { ...uncertain(remaining ? "全" + tabs.length + "件中" + remaining + "件の所属が未確認です" :
+      "グループ化の完了応答がありません"), restoreId: plan.id };
+  };
+  if (plan.windowId !== windowId || plan.spec !== JSON.stringify([work,tabs]))
+    return uncertain("作業・窓・登録一覧が変わりました");
+  async function inspect() {
+    const state = await load();
+    const g = await chrome.tabGroups.get(gid);
+    const members = await chrome.tabs.query({groupId:gid});
+    if (g.windowId !== windowId || g.title !== plan.title ||
+        state.groups[gid] !== plan.binding || !members.some(t => anchors.includes(t.id))) throw Error();
+    const loose = [];
+    for (const [index,id] of ids.entries()) {
+      const t = await chrome.tabs.get(id);
+      if (!t || t.id !== id || t.windowId !== windowId ||
+          new URL(t.pendingUrl || t.url).href !== new URL(tabs[index].url).href) throw Error();
+      if (t.groupId === gid) plan.joined.add(id);
+      else if (t.groupId === -1 && !plan.joined.has(id)) {
+        // A loose tab reordered between attempts may have been repurposed.
+        if (plan.positions.has(id) && plan.positions.get(id) !== t.index) throw Error();
+        plan.positions.set(id,t.index);
+        loose.push(id);
+      }
+      else throw Error();
+    }
+    return loose;
+  }
+  try {
+    await inspect();
+    while (ids.length < tabs.length) {
+      // An error before dispatch is retryable. After dispatch, a missing ID is ambiguous.
+      let w;
+      try { w = await chrome.windows.get(windowId); } catch { return retry(); }
+      if (w.id !== windowId || w.type !== "normal") return stop("窓を確認できません");
+      let tab;
+      try {
+        tab = await chrome.tabs.create({windowId, url:tabs[ids.length].url, active:false});
+      } catch { return stop((ids.length+1)+"件目の作成結果が不明です。タブを確認してください"); }
+      if (!Number.isInteger(tab?.id) || ids.includes(tab.id) || anchors.includes(tab.id))
+        return stop((ids.length+1)+"件目の番号が不明です");
+      ids.push(tab.id);
+    }
+    const loose = await inspect();
+    if (loose.length) {
+      // Chrome may shift indices when some of the group operation succeeds.
+      plan.positions.clear();
+      try { await chrome.tabs.group({groupId:gid, tabIds:loose}); }
+      catch {
+        // The operation may have committed even though its reply was lost.
+        await inspect();
+        return retry();
+      }
+    }
+    if ((await inspect()).length) return retry();
+    await chrome.tabs.update(ids[0], {active:true});
+    await chrome.tabGroups.update(gid, {collapsed:false});
+    if ((await inspect()).length) return retry();
+    restores.delete(key);
+    return {ok:true, already:true, opened:0};
+  } catch { return stop("組またはタブの所属・移動・閉鎖を確認してください"); }
+}
+
+async function openWork(work, tabs, windowId, sagyo = false) {
   const s = await load();
   s.works[work.id] = { title: work.title, state: work.state };
   const w = await normalWindow(windowId);
-  let gid = await findGroup(s, work.id), opened = 0;
+  let gid = await findGroup(s, work.id, sagyo), opened = 0;
   if (gid != null) {
     // もう開いているまとまりは二重に開かない：この窓へ寄せて開き、先頭のタブを前に出す
     const g = await chrome.tabGroups.get(gid);
     if (g.windowId !== w.id) await chrome.tabGroups.move(gid, { windowId: w.id, index: -1 });
-    const [first] = (await chrome.tabs.query({ groupId: gid })).sort((a, b) => a.index - b.index);
+    const members = (await chrome.tabs.query({ groupId: gid })).sort((a, b) => a.index - b.index);
+    let first = members[0];
+    if (sagyo) {
+      const sites = new Set(tabs.map(t => site(t.url)).filter(Boolean));
+      const match = members.find(t => sites.has(site(t.pendingUrl)) || sites.has(site(t.url)));
+      if (match) first = match;
+      else {
+        // 既存組の再表示。別サイトのタブは残し、開始記録も再利用する。
+        const plan = {id:crypto.randomUUID(), gid, windowId:w.id, title:g.title,
+          binding:(await load()).groups[gid], spec:JSON.stringify([work,tabs]),
+          anchors:members.map(t=>t.id), ids:[], joined:new Set(), positions:new Map()};
+        if (restores.size >= 32) restores.delete(restores.keys().next().value);
+        restores.set(work.id.toLowerCase(), plan);
+        return restoreTabs(plan,work,tabs,w.id);
+      }
+    }
     if (first) await chrome.tabs.update(first.id, { active: true });
   } else {
     const ids = [];
@@ -160,7 +256,7 @@ const openingSagyo = new Set();
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !m) return false;
   if (m.source === "sagyo-page" || sender.tab && !sender.url?.startsWith("chrome-extension://" + chrome.runtime.id + "/")) {
-    if (m.source !== "sagyo-page" || m.type !== "wk-open" || sender.frameId !== 0 ||
+    if (m.source !== "sagyo-page" || !["wk-open", "sagyo-link"].includes(m.type) || sender.frameId !== 0 ||
         !Number.isInteger(sender.tab?.windowId) || sender.tab.windowId < 0) return false;
     try {
       const u = new URL(sender.url);
@@ -169,6 +265,19 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     m = { ...m, source: "sagyo-panel", windowId: sender.tab.windowId };
   }
   const run = (p) => { p.then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) })); return true; };
+  if (m.type === "sagyo-link") {
+    if (m.source !== "sagyo-panel" || !W.sagyoLink(m.url) || !Number.isInteger(m.windowId) || m.windowId < 0) return false;
+    return run((async () => {
+      // 新規タブだけを対象にする。他のタブや opener のグループには触れない。
+      const tab = await chrome.tabs.create({ windowId: m.windowId, url: "about:blank", active: false });
+      if (tab.groupId >= 0) await chrome.tabs.ungroup(tab.id);
+      const blank = await chrome.tabs.get(tab.id);
+      if (blank.groupId !== -1 || blank.windowId !== m.windowId ||
+          (blank.pendingUrl || blank.url) !== "about:blank") return { ok: false };
+      const opened = await chrome.tabs.update(tab.id, { url: m.url, active: true });
+      return { ok: opened?.groupId === -1 };
+    })());
+  }
   if (m.type === "wk-open") {
     const p = W.parseOpenWork({ src: "haaku-panel", type: "open-work", reqId: m.reqId, work: m.work, tabs: m.tabs });
     if (!p) { reply({ ok: false, error: "作業かタブの形が違います" }); return false; }
@@ -176,7 +285,16 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       const id = p.work.id.toLowerCase();
       if (openingSagyo.has(id)) { reply({ ok: false, reason: "同じ作業を開いています" }); return false; }
       openingSagyo.add(id);
-      return run(openWork(p.work, p.tabs, m.windowId).catch(() => ({ ok: false, reason: "タブグループを開けません" })).finally(() => openingSagyo.delete(id)));
+      const attempt = async () => {
+        if (m.restoreId !== undefined) {
+          const plan = restores.get(id);
+          if (!plan || plan.id !== m.restoreId) return uncertain("復元記録がありません。タブを確認してください");
+          return restoreTabs(plan,p.work,p.tabs,m.windowId);
+        }
+        restores.delete(id);
+        return openWork(p.work,p.tabs,m.windowId,true);
+      };
+      return run(attempt().catch(() => ({ ok: false, reason: "タブグループを開けません" })).finally(() => openingSagyo.delete(id)));
     }
     return run(openWork(p.work, p.tabs, m.windowId));
   }
@@ -190,4 +308,29 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "wk-states") return run(applyStates(m.works).then(() => ({ ok: true })));
   if (m.type === "wk-open-ids") return run(openIds().then((ids) => ({ ok: true, ids })));
   return false;
+});
+
+/* 1.29.0（2026-12-23・Naoki 依頼）：「朝の雑務」ページの議事録を、相手の名前の頭 2 文字のタブグループで開く
+ *   ・対象は Google ドキュメントの住所の終わりに #tg=名前 が付いているタブだけ。ほかのタブには触らない
+ *   ・同じウィンドウに同じ名前のグループがあればそこへ入れ、無ければ作る。タブを閉じる・畳むことはしない */
+function groupNameOf(url) {
+  try {
+    const u = new URL(url);
+    if (u.origin !== "https://docs.google.com" || !u.pathname.startsWith("/document/d/")) return "";
+    const m = /^#tg=([^&]+)$/.exec(u.hash);
+    return m ? [...decodeURIComponent(m[1]).replace(/\s/g, "")].slice(0, 2).join("") : "";
+  } catch { return ""; }
+}
+async function groupByName(tabId, name) {
+  const tab = await chrome.tabs.get(tabId);
+  const g = (await chrome.tabGroups.query({ windowId: tab.windowId })).find((x) => x.title === name);
+  if (g) { if (tab.groupId !== g.id) await chrome.tabs.group({ tabIds: [tabId], groupId: g.id }); return; }
+  const gid = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
+  await chrome.tabGroups.update(gid, { title: name });
+}
+// 続けて開いても同じ名前のグループが 2 つできないよう、1 件ずつ順に行う
+let grouping = Promise.resolve();
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  const name = info.url && groupNameOf(info.url);
+  if (name) grouping = grouping.then(() => groupByName(tabId, name)).catch(console.error);
 });

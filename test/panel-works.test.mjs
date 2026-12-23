@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 // works-core.js は拡張の中ではふつうの台本（globalThis.S2PWorks）。ここでも同じ形で読む
-const coreCtx = { console }; coreCtx.globalThis = coreCtx; vm.createContext(coreCtx);
+const coreCtx = { console, URL }; coreCtx.globalThis = coreCtx; vm.createContext(coreCtx);
 vm.runInContext(readFileSync(new URL("../shia2n-panel/works-core.js", import.meta.url), "utf8"), coreCtx);
 const W = coreCtx.S2PWorks;
 const plain = (x) => JSON.parse(JSON.stringify(x)); // 別の場で作った配列を比べるため
@@ -56,6 +56,7 @@ function fakeChrome() {
     tabs: {
       create: async ({ windowId, url, active }) => { const t = { id: tabSeq++, windowId, url, title: url, index: tabs.length, groupId: -1, active }; tabs.push(t); return t; },
       group: async ({ tabIds, groupId, createProperties }) => { const gid = groupId ?? groupSeq++; if (!groups.find((g) => g.id === gid)) groups.push({ id: gid, windowId: createProperties.windowId, title: "", color: "grey", collapsed: false }); for (const t of tabs) if (tabIds.includes(t.id)) t.groupId = gid; return gid; },
+      get: async id => tabs.find(t => t.id === id),
       query: async (q) => tabs.filter((t) => (q.groupId === undefined || t.groupId === q.groupId)),
       update: async (id, p) => Object.assign(tabs.find((t) => t.id === id), p),
       remove: async (ids) => { for (const id of [].concat(ids)) { const i = tabs.findIndex((t) => t.id === id); if (i >= 0) tabs.splice(i, 1); } for (let i = groups.length - 1; i >= 0; i--) if (!tabs.some((t) => t.groupId === groups[i].id)) groups.splice(i, 1); },
@@ -161,10 +162,22 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.28.0");
+  assert.equal(m.version, "1.29.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.deepEqual(m.content_scripts, [{ matches: ["https://sagyo.shia2n.jp/*"], js: ["works-core.js", "bridge-sagyo.js"], all_frames: false }]);
+});
+
+test("議事録のタブグループ（1.29.0）：#tg= の付いた Google ドキュメントだけを、頭 2 文字の名前で 1 つにまとめる", async () => {
+  const b = bootBackground();
+  b.chrome.tabs.get = async (id) => ({ ...b.tabs.find((t) => t.id === id) });
+  const open = async (url) => { const t = await b.chrome.tabs.create({ windowId: 1, url }); b.listeners.tu.forEach((f) => f(t.id, { url })); await b.settle(); return t; };
+  const D = "https://docs.google.com/document/d/";
+  const a = await open(D + "A/edit#tg=" + encodeURIComponent("はるさん"));
+  const c = await open(D + "C/edit#tg=" + encodeURIComponent("はる"));
+  assert.deepEqual(b.groups.map((g) => g.title), ["はる"]);
+  assert.equal(a.groupId, c.groupId);
+  for (const u of [D + "D/edit", "https://example.com/document/d/E#tg=x", D + "F/edit#tg=%E3", "https://docs.google.com/spreadsheets/d/G#tg=x"]) assert.equal((await open(u)).groupId, -1);
 });
 
 test("TaskMaster の受け口（1.26.0・便C）：TaskMaster の枠からの open-work だけを開く", async () => {
@@ -496,4 +509,202 @@ test("再起動・拡張更新後は復元組へ、組がなければ新規。�
     assert.equal(b.groups.length, 1);
     assert.equal(b.tabs[0].active, true);
   }
+});
+
+test("第4稿：残存別サイトはそのまま同じ組へ4件復元、同時再試行でも計1回", async () => {
+  const b = sagyoBackground();
+  await show(b);
+  const gid = b.groups[0].id;
+  b.tabs.forEach(t => { t.url = "https://example.invalid.other/" + t.id; });
+  const before = b.tabs.map(t => [t.id,t.url,t.groupId]);
+  const results = await Promise.all([show(b), show(b)]);
+  assert.equal(results.filter(r => r.ok).length, 1);
+  assert.deepEqual(plain(results.find(r => r.ok)), {ok:true, already:true, opened:0});
+  await show(b);
+  assert.equal(b.groups.length,1);
+  assert.deepEqual(b.tabs.slice(0,4).map(t => [t.id,t.url,t.groupId]),before);
+  assert.deepEqual(b.tabs.slice(4).map(t => t.url),sagyoMessage.tabs.map(t=>t.url));
+  assert.ok(b.tabs.every(t => t.groupId === gid));
+  assert.equal(b.tabs[4].active,true);
+});
+
+test("第4稿：別パス・読込中の同サイト1件だけでも追加しない", async () => {
+  for (const key of ["url","pendingUrl"]) {
+    const b = sagyoBackground();
+    await show(b);
+    b.tabs.forEach(t => { t.url = "https://other.invalid"; });
+    b.tabs[2][key] = "https://EXAMPLE.invalid/next?q=x";
+    await show(b);
+    assert.equal(b.tabs.length,4);
+    assert.equal(b.tabs[2].active,true);
+  }
+});
+
+test("第4稿：haAkuなど共通起動は全サイト不一致でも復元しない", async () => {
+  const b = bootBackground();
+  const message = {...sagyoMessage,type:"wk-open",windowId:1};
+  await b.send(message);
+  b.tabs.forEach(t => { t.url = "https://other.invalid"; });
+  await b.send(message);
+  assert.equal(b.tabs.length,4);
+  assert.equal(b.groups.length,1);
+});
+
+for (const page of [false,true]) test("第4稿：個別リンクは組の外で一度だけ "+(page?"通常":"パネル"), async () => {
+  const b = sagyoBackground();
+  await show(b);
+  const sender = page ? {id:"me",tab:{windowId:7},url:sagyoOrigin,frameId:0} : {id:"me"};
+  const p = sagyoBridge(m=>b.send(m,sender),page);
+  const msg = {src:"sagyo-panel",type:"open-link",reqId:ID,url:"https://example.invalid/1"};
+  await p.emit({...msg,type:"link-probe",reqId:ID2});
+  assert.equal(p.posted[0][0].type,"link-ready");
+  assert.equal(p.posted[0][0].outsideGroup,true);
+  await p.emit(msg,{origin:sagyoOrigin+".invalid"});
+  await p.emit({...msg,url:"javascript:void(0)"});
+  assert.equal(p.sent.length,0);
+  const create=b.chrome.tabs.create;
+  b.chrome.tabs.create=async opts=>Object.assign(await create(opts),{groupId:b.groups[0].id});
+  b.chrome.tabs.ungroup=async id=>{b.tabs.find(t=>t.id===id).groupId=-1;};
+  await p.emit(msg);
+  await p.emit(msg);
+  assert.equal(p.posted[1][0].type,"open-link-ok");
+  assert.equal(b.tabs.length,5);
+  assert.equal(b.tabs[4].windowId,page?7:1);
+  assert.equal(b.tabs[4].groupId,-1);
+  assert.equal(b.tabs[4].url,msg.url);
+  assert.ok(b.tabs.slice(0,4).every(t=>t.groupId===b.groups[0].id));
+  await show(b);
+  assert.equal(b.tabs.length,5);
+});
+
+test("第4稿：同名で別作業に結んだ組へは復元しない", async () => {
+  const b = bootBackground();
+  await b.send({...sagyoMessage,type:"wk-open",work:{...sagyoMessage.work,id:ID2},windowId:1,
+    tabs:[{url:"https://other.invalid/"}]});
+  const original=b.groups[0].id;
+  await show(b);
+  assert.equal(b.groups.length,2);
+  assert.deepEqual(b.tabs.filter(t=>t.groupId===original).map(t=>t.url),["https://other.invalid/"]);
+  assert.equal(b.store["wk:groups"][original],ID2);
+});
+
+test("第4稿：組外を確認できない場合はリンク先に移動しない", async () => {
+  const b=sagyoBackground();
+  await show(b);
+  const create=b.chrome.tabs.create;
+  b.chrome.tabs.create=async opts=>Object.assign(await create(opts),{groupId:b.groups[0].id});
+  b.chrome.tabs.ungroup=async ()=>{};
+  const response=await b.send({type:"sagyo-link",source:"sagyo-panel",windowId:1,url:"https://outside.invalid/"});
+  assert.equal(response.ok,false);
+  assert.equal(b.tabs[4].url,"about:blank");
+  assert.equal(b.tabs[4].active,false);
+});
+
+async function brokenRestore(fault) {
+  const b=sagyoBackground();
+  await show(b);
+  const gid=b.groups[0].id;
+  for (const tab of b.tabs) tab.url="https://other.invalid/"+tab.id;
+  const before=structuredClone(b.tabs);
+  const {create,group}=b.chrome.tabs, get=b.chrome.windows.get;
+  let creates=0,groups=0;
+  b.chrome.windows.get=async id=>{
+    if(fault==="preflight" && creates===2){
+      b.chrome.windows.get=get;
+      throw Error();
+    }
+    return get(id);
+  };
+  b.chrome.tabs.create=async options=>{
+    if (++creates===3 && fault.startsWith("create")) {
+      if (fault==="create-lost") await create(options);
+      throw Error();
+    }
+    return create(options);
+  };
+  b.chrome.tabs.group=async options=>{
+    if (++groups===1 && fault.startsWith("group")) {
+      if(fault==="group-partial")await group({...options,tabIds:options.tabIds.slice(0,2)});
+      if(fault==="group-lost")await group(options);
+      throw Error();
+    }
+    return group(options);
+  };
+  const first=await show(b);
+  assert.equal(first.ok,false);
+  assert.match(first.reason,/未確認/);
+  const message={...sagyoMessage,reqId:crypto.randomUUID(),type:"wk-open",source:"sagyo-panel",windowId:1,
+    restoreId:first.restoreId??crypto.randomUUID()};
+  const retry=(overrides={})=>b.send({...message,reqId:crypto.randomUUID(),...overrides});
+  const check=()=>{
+    assert.deepEqual(structuredClone(b.tabs.slice(0,4)),before);
+    assert.equal(b.groups.length,1);
+    const urls=b.tabs.slice(4).map(t=>t.url);
+    assert.equal(new Set(urls).size,urls.length);
+  };
+  return {b,gid,first,retry,message,check};
+}
+for(const fault of ["create","create-lost","group","group-partial","group-lost","preflight"])
+test("復元障害 "+fault,async()=>{
+  const {b,gid,first,retry,check}=await brokenRestore(fault);
+  check();
+  const result=await retry();
+  if(fault.startsWith("create")){
+    assert.equal(first.restoreId,undefined);
+    assert.match(first.reason,/3件目/);
+    assert.equal(result.ok,false);
+    assert.equal(b.tabs.length,fault==="create"?6:7);
+  }else{
+    assert.ok(first.restoreId);
+    assert.deepEqual(plain(result),{ok:true,already:true,opened:0});
+    assert.equal(b.tabs.length,8);
+    assert.ok(b.tabs.every(t=>t.groupId===gid));
+  }
+  assert.equal((await retry()).ok,false);
+  check();
+});
+for(const action of ["close","other-group","detach","reorder","ungroup","navigate","window","list","work","group-id"])
+test("復元照合 "+action,async()=>{
+  const {b,retry,check}=await brokenRestore("group-partial");
+  const target=b.tabs[4], args={};
+  if(action==="close") b.tabs.splice(4,1);
+  if(action==="other-group") b.tabs[6].groupId=99;
+  if(action==="detach") b.tabs[6].windowId=2;
+  if(action==="reorder") b.tabs[6].index=0;
+  if(action==="ungroup") target.groupId=-1;
+  if(action==="navigate") b.tabs[6].url="https://different.invalid";
+  if(action==="window") args.windowId=2;
+  if(action==="list") args.tabs=sagyoMessage.tabs.slice().reverse();
+  if(action==="work") args.work={...sagyoMessage.work,id:ID2};
+  if(action==="group-id") b.groups[0].id=33;
+  const snapshot=structuredClone(b.tabs);
+  assert.equal((await retry(args)).ok,false);
+  assert.deepEqual(structuredClone(b.tabs),snapshot);
+  check();
+});
+test("復元照合 記録消失時は作成しない",async()=>{
+  const {b,message}=await brokenRestore("group");
+  const restarted=sagyoBackground();
+  restarted.tabs.push(...b.tabs);
+  restarted.groups.push(...b.groups);
+  Object.assign(restarted.store,b.store);
+  const snapshot=structuredClone(restarted.tabs);
+  assert.match((await restarted.send(message)).reason,/復元記録/);
+  assert.deepEqual(structuredClone(restarted.tabs),snapshot);
+});
+test("復元照合 新しい操作は同サイトが残れば再表示し旧要求は無効",async()=>{
+  const {b,retry,check}=await brokenRestore("group-partial");
+  assert.equal((await show(b)).already,true);
+  assert.equal((await retry()).ok,false);
+  assert.equal(b.tabs.filter(t=>t.groupId===-1).length,2);
+  check();
+});
+test("復元照合 同時再試行は1件、別サイトのみの新操作は改めて復元",async()=>{
+  const {b,retry,check}=await brokenRestore("group");
+  assert.equal((await Promise.all([retry(),retry()])).filter(x=>x.ok).length,1);
+  check();
+  for(const t of b.tabs.slice(4))t.url="https://other.invalid/"+t.id;
+  assert.equal((await show(b)).ok,true);
+  assert.equal(b.tabs.length,12);
+  check();
 });
