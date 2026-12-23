@@ -199,6 +199,29 @@ async function groupTabs(tabIds, work, windowId) {
   return linkGroup(gid, work);
 }
 
+/** 1.30.0（2026-12-23・Naoki 18:07 OK）：作業くんの「今のタブから作業を作る」
+ *   ・渡すのは、パネルがある窓の https のタブの名前と住所だけ。保存するのは作業くんで本人が選んだものだけ
+ *   ・保存した後、選んだタブが「グループなしだけ」か「1 つのグループの全部」なら、その作業のタブグループにする（次に開くと、二重に開かず前に出る）
+ *   ・混ざっている・一部だけ・固定タブ・ほかの作業のグループなら、タブには触らない */
+async function pickTabs(windowId) {
+  const w = await chrome.windows.get(windowId);
+  if (w.type !== "normal") return { ok: false };
+  const [gs, ts] = await Promise.all([chrome.tabGroups.query({ windowId }), chrome.tabs.query({ windowId })]);
+  return { ok: true, tabs: W.pickable(gs, ts) };
+}
+async function linkPicked(ids, work, windowId) {
+  const all = await chrome.tabs.query({ windowId });
+  const mine = all.filter((t) => ids.includes(t.id));
+  const gids = new Set(mine.map((t) => t.groupId));
+  const no = { ok: true, linked: false };
+  if (mine.length !== ids.length || gids.size !== 1 || mine.some((t) => t.pinned)) return no;
+  const [gid] = gids;
+  if (gid === -1) return { ok: true, linked: (await groupTabs(ids, work, windowId)).ok === true };
+  const owner = (await load()).groups[gid];
+  if (owner && owner !== work.id || all.filter((t) => t.groupId === gid).length !== mine.length) return no;
+  return { ok: true, linked: (await linkGroup(gid, work)).ok === true };
+}
+
 /** タブグループを閉じる（中のタブを閉じる。保存してある作業はそのまま残る） */
 async function closeGroup(groupId) {
   const g = await groupAlive(groupId);
@@ -297,6 +320,13 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       return run(attempt().catch(() => ({ ok: false, reason: "タブグループを開けません" })).finally(() => openingSagyo.delete(id)));
     }
     return run(openWork(p.work, p.tabs, m.windowId));
+  }
+  if (m.type === "sagyo-list-tabs" || m.type === "sagyo-link-tabs") {
+    if (m.source !== "sagyo-panel" || !Number.isInteger(m.windowId) || m.windowId < 0) return false;
+    if (m.type === "sagyo-list-tabs") return run(pickTabs(m.windowId));
+    const work = W.parseWork(m.work), ids = W.tabIds(m.tabIds);
+    if (!work || !ids) return false;
+    return run(linkPicked(ids, work, m.windowId));
   }
   if (m.type === "wk-list") return run(listTabs(m.windowId));
   if (m.type === "wk-link") {

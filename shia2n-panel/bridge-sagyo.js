@@ -26,6 +26,24 @@
       } catch { respond("open-link-ng"); }
       return;
     }
+    // 1.30.0：作業くんの「今のタブから作業を作る」。サイドパネルの中だけ（通常タブのページには渡さない）
+    if (m.type === "list-tabs" || m.type === "link-tabs") {
+      if (page) return;
+      const work = m.type === "link-tabs" ? window.S2PWorks.parseWork(m.work) : null;
+      if (m.type === "link-tabs" && (!work || !window.S2PWorks.tabIds(m.tabIds))) return;
+      seen.add(m.reqId.toLowerCase());
+      const respond = (type, more) => { if (current()) source.postMessage({ src: "shia2n-panel", type, reqId: m.reqId, ...more }, origin); };
+      try {
+        const { id } = await chrome.windows.getCurrent();
+        if (!current()) return;
+        const r = await chrome.runtime.sendMessage(work
+          ? { type: "sagyo-link-tabs", source: "sagyo-panel", windowId: id, work, tabIds: m.tabIds }
+          : { type: "sagyo-list-tabs", source: "sagyo-panel", windowId: id });
+        if (r?.ok !== true) return respond(m.type + "-ng");
+        respond(m.type + "-ok", work ? { linked: r.linked === true } : { tabs: r.tabs });
+      } catch { respond(m.type + "-ng"); }
+      return;
+    }
     const retry = m.type === "retry-work";
     if (retry ? typeof m.restoreId !== "string" || !uuid.test(m.restoreId) :
         m.type !== "open-work" || m.restoreId !== undefined) return;

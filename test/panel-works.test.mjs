@@ -57,7 +57,7 @@ function fakeChrome() {
       create: async ({ windowId, url, active }) => { const t = { id: tabSeq++, windowId, url, title: url, index: tabs.length, groupId: -1, active }; tabs.push(t); return t; },
       group: async ({ tabIds, groupId, createProperties }) => { const gid = groupId ?? groupSeq++; if (!groups.find((g) => g.id === gid)) groups.push({ id: gid, windowId: createProperties.windowId, title: "", color: "grey", collapsed: false }); for (const t of tabs) if (tabIds.includes(t.id)) t.groupId = gid; return gid; },
       get: async id => tabs.find(t => t.id === id),
-      query: async (q) => tabs.filter((t) => (q.groupId === undefined || t.groupId === q.groupId)),
+      query: async (q) => tabs.filter((t) => (q.groupId === undefined || t.groupId === q.groupId) && (q.windowId === undefined || t.windowId === q.windowId)),
       update: async (id, p) => Object.assign(tabs.find((t) => t.id === id), p),
       remove: async (ids) => { for (const id of [].concat(ids)) { const i = tabs.findIndex((t) => t.id === id); if (i >= 0) tabs.splice(i, 1); } for (let i = groups.length - 1; i >= 0; i--) if (!tabs.some((t) => t.groupId === groups[i].id)) groups.splice(i, 1); },
       onCreated: ev("tc"), onUpdated: ev("tu"), onRemoved: ev("tr"), onMoved: ev("tm"), onAttached: ev("ta"), onDetached: ev("td"),
@@ -162,7 +162,7 @@ test("Chrome を開き直して番号が変わっても、名前で作業に結�
 
 test("権限は tabGroups だけを戻し、notifications や host の範囲は広げていない", () => {
   const m = JSON.parse(readFileSync(new URL("../shia2n-panel/manifest.json", import.meta.url), "utf8"));
-  assert.equal(m.version, "1.29.0");
+  assert.equal(m.version, "1.30.0");
   assert.deepEqual(m.permissions, ["sidePanel", "storage", "tabs", "tabGroups", "scripting", "activeTab", "alarms"]);
   assert.deepEqual(m.host_permissions, ["<all_urls>"]);
   assert.deepEqual(m.content_scripts, [{ matches: ["https://sagyo.shia2n.jp/*"], js: ["works-core.js", "bridge-sagyo.js"], all_frames: false }]);
@@ -707,4 +707,88 @@ test("復元照合 同時再試行は1件、別サイトのみの新操作は改
   assert.equal((await show(b)).ok,true);
   assert.equal(b.tabs.length,12);
   check();
+});
+
+/* ── 1.30.0：今のタブから作業を作る ── */
+const pick = { src: "sagyo-panel", type: "list-tabs", reqId: ID2 };
+const linkMsg = (tabIds, more = {}) => ({ src: "sagyo-panel", type: "link-tabs", reqId: ID2, work: { id: ID, title: "新しい作業", state: "running" }, tabIds, ...more });
+
+test("今のタブ：パネルの窓の https のタブだけを、グループの名前つきで渡す", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send);
+  const t = async (windowId, url) => (await b.chrome.tabs.create({ windowId, url })).id;
+  const a = await t(1, "https://a.example/"), c = await t(1, "https://c.example/");
+  await t(1, "chrome://settings/"); await t(1, "http://plain.example/"); await t(1, "https://u:p@secret.example/"); await t(2, "https://other-window.example/");
+  await b.chrome.tabGroups.update(await b.chrome.tabs.group({ tabIds: [c], createProperties: { windowId: 1 } }), { title: "● 記事" });
+  await p.emit(pick);
+  assert.equal(p.posted.length, 1);
+  assert.equal(p.posted[0][1], sagyoOrigin);
+  assert.equal(p.posted[0][0].type, "list-tabs-ok");
+  assert.deepEqual(p.posted[0][0].tabs.map(x => [x.id, x.url, x.group]), [[a, "https://a.example/", ""], [c, "https://c.example/", "記事"]]);
+  await p.emit(pick); // 同じ要求の再送には答えない
+  assert.equal(p.posted.length, 1);
+});
+
+test("今のタブ：別の住所・通常タブのページ・隠れた枠・パネル以外からの依頼には渡さない", async () => {
+  const b = sagyoBackground();
+  await b.chrome.tabs.create({ windowId: 1, url: "https://a.example/" });
+  const p = sagyoBridge(b.send);
+  await p.emit(pick, { origin: sagyoOrigin + ".invalid" }); await p.emit(pick, { source: {} });
+  p.api.isShown = () => false; await p.emit(pick);
+  const page = sagyoBridge(b.send, true); await page.emit(pick); await page.emit(linkMsg([100]));
+  for (const x of [p, page]) { assert.equal(x.sent.length, 0); assert.equal(x.posted.length, 0); }
+  const tab = { id: "me", frameId: 0, url: sagyoOrigin + "/", tab: { windowId: 1 } };
+  for (const type of ["sagyo-list-tabs", "sagyo-link-tabs"]) for (const source of ["sagyo-page", "sagyo-panel"])
+    assert.equal(await b.send({ type, source, windowId: 1, work: linkMsg([]).work, tabIds: [100] }, tab), undefined);
+  assert.equal(await b.send({ type: "sagyo-list-tabs", windowId: 1 }), undefined);
+  assert.equal(b.groups.length, 0);
+});
+
+test("今のタブ：グループなしだけなら作業のグループにまとめ、次に開くと二重に開かない", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send), ids = [];
+  for (const x of sagyoMessage.tabs) ids.push((await b.chrome.tabs.create({ windowId: 1, url: x.url })).id);
+  await p.emit(linkMsg(ids));
+  assert.deepEqual(p.posted[0][0], { src: "shia2n-panel", type: "link-tabs-ok", reqId: ID2, linked: true });
+  assert.deepEqual(b.groups.map(g => g.title), ["● 新しい作業"]);
+  const again = await b.send({ ...sagyoMessage, source: "sagyo-panel", type: "wk-open", work: { id: ID, title: "新しい作業", state: "running" }, windowId: 1 });
+  assert.equal(again.already, true); assert.equal(again.opened, 0); assert.equal(b.tabs.length, 4);
+});
+
+test("今のタブ：1つのグループの全部なら、そのグループをその作業にする", async () => {
+  const b = sagyoBackground(), p = sagyoBridge(b.send), ids = [];
+  for (const n of [1, 2]) ids.push((await b.chrome.tabs.create({ windowId: 1, url: "https://g.example/" + n })).id);
+  const gid = await b.chrome.tabs.group({ tabIds: ids, createProperties: { windowId: 1 } });
+  await p.emit(linkMsg(ids));
+  assert.equal(p.posted[0][0].linked, true); assert.equal(b.groups.length, 1); assert.equal(b.store["wk:groups"][gid], ID);
+});
+
+test("今のタブ：一部だけ・混ざり・固定・別の窓・ほかの作業のグループなら、タブに触らない", async () => {
+  const make = async () => {
+    const b = sagyoBackground(), ids = [];
+    for (const n of [1, 2, 3, 4]) ids.push((await b.chrome.tabs.create({ windowId: 1, url: "https://m.example/" + n })).id);
+    const gid = await b.chrome.tabs.group({ tabIds: ids.slice(0, 2), createProperties: { windowId: 1 } });
+    await b.chrome.tabGroups.update(gid, { title: "元の名前" });
+    return { b, ids, gid };
+  };
+  for (const [name, choose, before] of [
+    ["一部だけ", i => [i[0]]], ["混ざり", i => [i[0], i[1], i[2]]], ["固定", i => [i[2], i[3]], x => { x.b.tabs[3].pinned = true; }],
+    ["別の窓", i => [i[2], i[3]], x => { x.b.tabs[3].windowId = 2; }], ["閉じた", i => [i[2], 9999]],
+    ["ほかの作業", i => [i[0], i[1]], x => { x.b.store["wk:groups"] = { [x.gid]: ID2 }; }],
+  ]) {
+    const x = await make(); before?.(x);
+    const p = sagyoBridge(x.b.send), state = plain([x.b.tabs, x.b.groups]);
+    await p.emit(linkMsg(choose(x.ids)));
+    assert.equal(p.posted[0][0].linked, false, name);
+    assert.deepEqual(plain([x.b.tabs, x.b.groups]), state, name);
+  }
+});
+
+test("今のタブ：番号や作業の形が違う依頼は動かさず、失敗は成功と伝えない", async () => {
+  const p = sagyoBridge(() => ({ ok: true, linked: true }));
+  for (const bad of [[], "x", [1, 1], [-1], [1.5], ["1"], Array.from({ length: 51 }, (_, i) => i)]) await p.emit(linkMsg(bad));
+  await p.emit(linkMsg([1], { work: { id: "x" } }));
+  assert.equal(p.sent.length, 0); assert.equal(p.posted.length, 0);
+  for (const send of [() => ({ ok: false }), () => undefined, () => { throw Error("lost"); }]) {
+    const q = sagyoBridge(send); await q.emit(pick);
+    assert.deepEqual(q.posted.map(x => x[0].type), ["list-tabs-ng"]);
+  }
 });
